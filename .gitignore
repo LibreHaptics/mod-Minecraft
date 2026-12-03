@@ -1,0 +1,23 @@
+# Gradle & Fabric Loom
+.gradle/
+build/
+versions/*/build/
+versions/*/.gradle/
+out/
+run/
+*.hprof
+
+# Release build staging (artifacts belong in GitHub Releases, never in Git)
+dist/
+
+# IDEs & OS
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.DS_Store
+Thumbs.db

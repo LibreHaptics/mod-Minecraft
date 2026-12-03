@@ -1,0 +1,183 @@
+name: Build, Test & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      mod_version: ${{ steps.validate.outputs.mod_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate versions.json, gradle.properties, and librehaptics-mod.json (Schema v3)
+        id: validate
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          props = {}
+          with open("gradle.properties", "r", encoding="utf-8") as f:
+              for line in f:
+                  line = line.strip()
+                  if line and not line.startswith("#") and "=" in line:
+                      k, v = line.split("=", 1)
+                      props[k.strip()] = v.strip()
+
+          mod_version = props["mod_version"]
+          assert props["archives_base_name"] == "librehaptics-minecraft"
+          assert props["maven_group"] == "org.librehaptics.minecraft"
+
+          with open("versions.json", "r", encoding="utf-8") as f:
+              versions_cfg = json.load(f)
+          versions = versions_cfg["versions"]
+          assert len(versions) >= 5, "Expected at least 5 Minecraft versions in versions.json"
+          mcs = [v["mc"] for v in versions]
+          assert versions_cfg["vcsVersion"] in mcs, "vcsVersion must exist in versions[]"
+
+          with open("librehaptics-mod.json", "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          assert manifest["schemaVersion"] == 3, "schemaVersion must be 3"
+          assert manifest["id"] == "mod-Minecraft", "id must be mod-Minecraft"
+          assert manifest["version"] == mod_version, (
+              f"librehaptics-mod.json version ({manifest['version']}) != gradle.properties mod_version ({mod_version})"
+          )
+          standalone = manifest["targets"]["standalone"]
+          assert standalone["androidPackageName"] == "com.qcxr.qcxr"
+          assert standalone["detection"]["versionSource"] == "file_name"
+          assert standalone["uninstall"]["uninstallApk"] is False, "uninstallApk MUST be false for QuestCraft"
+
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref[len("refs/tags/v"):]
+              assert tag_ver == mod_version, f"Git tag v{tag_ver} does not match mod_version {mod_version}"
+
+          print(f"Validated mod_version={mod_version}, versions={mcs}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"mod_version={mod_version}\n")
+          PY
+
+      - name: Verify no build binaries are committed in git
+        run: |
+          if find . -maxdepth 4 \( -name "*.jar" -o -name "*.apk" -o -name "*.dll" \) \
+              -not -path "./.git/*" \
+              -not -path "./gradle/wrapper/*" | grep -q .; then
+            echo "ERROR: Found forbidden binary files committed in repository!"
+            exit 1
+          fi
+
+      - name: Generate build matrix from versions.json
+        id: matrix
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          with open("versions.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          include = [{"mc": v["mc"], "java": v["java"]} for v in data["versions"]]
+          matrix_json = json.dumps({"include": include})
+          print("Matrix:", matrix_json)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={matrix_json}\n")
+          PY
+
+  build:
+    needs: validate-and-matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.validate-and-matrix.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build, test, and verify Minecraft ${{ matrix.mc }} (Java ${{ matrix.java }})
+        run: ./build-all.sh "${{ matrix.mc }}"
+
+      - name: Verify Java 17 native execution for 1.20.x bytecode
+        if: matrix.java == 17
+        run: |
+          "${JAVA_HOME_17_X64}/bin/java" \
+            -cp "versions/${{ matrix.mc }}/build/classes/java/main:versions/${{ matrix.mc }}/build/classes/java/test" \
+            org.librehaptics.minecraft.MinecraftUdpSmokeCli 19800 heartbeat
+
+      - name: Upload built JAR & SHA-256 artifact (MC ${{ matrix.mc }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: librehaptics-minecraft-mc${{ matrix.mc }}
+          path: |
+            dist/librehaptics-minecraft-*+mc${{ matrix.mc }}.jar
+            dist/librehaptics-minecraft-*+mc${{ matrix.mc }}.jar.sha256
+          if-no-files-found: error
+
+  release:
+    needs: [ validate-and-matrix, build ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all Minecraft version artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: librehaptics-minecraft-mc*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify checksums and Schema v3 assetPattern coverage
+        run: |
+          (cd dist && sha256sum -c *.sha256)
+          python3 - <<'PY'
+          import fnmatch, json, os
+
+          files = [f for f in os.listdir("dist") if f.endswith(".jar")]
+          with open("versions.json", "r", encoding="utf-8") as f:
+              expected_mcs = [v["mc"] for v in json.load(f)["versions"]]
+          for mc in expected_mcs:
+              assert any(f.endswith(f"+mc{mc}.jar") for f in files), f"Missing JAR for MC {mc}"
+
+          with open("librehaptics-mod.json", "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          for target_name, target in manifest["targets"].items():
+              for step in target.get("install", {}).get("steps", []):
+                  pat = step.get("assetPattern", "")
+                  if pat:
+                      matches = [f for f in files if fnmatch.fnmatch(f, pat)]
+                      assert matches, f"Target '{target_name}' assetPattern '{pat}' matched no files in dist/: {files}"
+          print(f"All {len(files)} release JARs verified against versions.json and librehaptics-mod.json.")
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/librehaptics-minecraft-*.jar
+            dist/librehaptics-minecraft-*.jar.sha256
+          generate_release_notes: true

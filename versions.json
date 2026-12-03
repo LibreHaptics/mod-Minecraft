@@ -1,0 +1,61 @@
+{
+  "vcsVersion": "1.21.4",
+  "versions": [
+    {
+      "mc": "1.20.1",
+      "java": 17,
+      "fabricApi": "0.92.12+1.20.1",
+      "loaderVersion": "0.16.14",
+      "loaderMin": "0.16.0",
+      "minecraftDependency": "1.20.1"
+    },
+    {
+      "mc": "1.20.4",
+      "java": 17,
+      "fabricApi": "0.97.3+1.20.4",
+      "loaderVersion": "0.16.14",
+      "loaderMin": "0.16.0",
+      "minecraftDependency": "1.20.4"
+    },
+    {
+      "mc": "1.21.1",
+      "java": 21,
+      "fabricApi": "0.116.18+1.21.1",
+      "loaderVersion": "0.16.14",
+      "loaderMin": "0.16.0",
+      "minecraftDependency": "1.21.1"
+    },
+    {
+      "mc": "1.21.4",
+      "java": 21,
+      "fabricApi": "0.119.4+1.21.4",
+      "loaderVersion": "0.16.14",
+      "loaderMin": "0.16.0",
+      "minecraftDependency": "1.21.4"
+    },
+    {
+      "mc": "1.21.5",
+      "java": 21,
+      "fabricApi": "0.128.2+1.21.5",
+      "loaderVersion": "0.16.14",
+      "loaderMin": "0.16.10",
+      "minecraftDependency": "1.21.5"
+    },
+    {
+      "mc": "1.21.8",
+      "java": 21,
+      "fabricApi": "0.136.1+1.21.8",
+      "loaderVersion": "0.16.14",
+      "loaderMin": "0.16.14",
+      "minecraftDependency": "1.21.8"
+    },
+    {
+      "mc": "1.21.11",
+      "java": 21,
+      "fabricApi": "0.141.6+1.21.11",
+      "loaderVersion": "0.18.4",
+      "loaderMin": "0.17.3",
+      "minecraftDependency": "1.21.11"
+    }
+  ]
+}
