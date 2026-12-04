@@ -77,6 +77,7 @@ public final class PlayerHapticsController {
     // Health / damage deduplication state
     private float lastHealth = -1.0f;
     private float lastAbsorption = 0.0f;
+    private int prevHurtTime = 0;
     private boolean wasDead = false;
     private float lastHurtDir = Float.NaN;
     private DamageSource pendingDamageSource = null;
@@ -100,6 +101,7 @@ public final class PlayerHapticsController {
     private boolean prevTeleportAiming = false;
     private Vec3 lastPlayerPos = null;
     private boolean wasOnGround = true;
+    private boolean wasInWater = false;
     private float peakAirFallDistance = 0.0f;
     private int lastXpLevel = -1;
     private ResourceKey<Level> lastDimension = null;
@@ -109,6 +111,7 @@ public final class PlayerHapticsController {
     private long lastFirePulseMs = 0L;
     private long lastFreezePulseMs = 0L;
     private long lastLowAirPulseMs = 0L;
+    private long lastWaterSplashMs = 0L;
     private long lastSwimPulseMs = 0L;
     private long lastRowPulseMs = 0L;
     private long lastElytraPulseMs = 0L;
@@ -155,6 +158,7 @@ public final class PlayerHapticsController {
     public void resetSession() {
         lastHealth = -1.0f;
         lastAbsorption = 0.0f;
+        prevHurtTime = 0;
         wasDead = false;
         lastHurtDir = Float.NaN;
         pendingDamageSource = null;
@@ -174,6 +178,7 @@ public final class PlayerHapticsController {
         prevTeleportAiming = false;
         lastPlayerPos = null;
         wasOnGround = true;
+        wasInWater = false;
         peakAirFallDistance = 0.0f;
         lastXpLevel = -1;
         lastDimension = null;
@@ -205,11 +210,13 @@ public final class PlayerHapticsController {
         if (lastHealth < 0.0f) {
             lastHealth = player.getHealth();
             lastAbsorption = player.getAbsorptionAmount();
+            prevHurtTime = player.hurtTime;
             wasDead = player.isDeadOrDying();
             lastXpLevel = player.experienceLevel;
             lastDimension = level.dimension();
             lastPlayerPos = player.position();
             wasOnGround = player.onGround();
+            wasInWater = player.isInWater();
             return;
         }
 
@@ -240,12 +247,18 @@ public final class PlayerHapticsController {
             lastAbsorption = player.getAbsorptionAmount();
         }
 
-        // Fallback health-drop detection (covers servers/damage paths that don't invoke hurtTo cleanly)
+        // Multi-path damage detection (HP drop, hurtTime flash edge, or zero-HP DamageEvent packet)
         float currentTotalHp = player.getHealth() + player.getAbsorptionAmount();
         float prevTotalHp = lastHealth + lastAbsorption;
+        int curHurtTime = player.hurtTime;
+        boolean hurtTimeTriggered = curHurtTime > prevHurtTime && curHurtTime >= 8;
+
         if (currentTotalHp < prevTotalHp - 0.01f) {
             float dmg = prevTotalHp - currentTotalHp;
             processPlayerDamage(player, dmg, now);
+        } else if (hurtTimeTriggered && (now - lastDamageEmitMs) >= 110L) {
+            // Bulletproof fallback: red hurt animation triggered on client even if hurtTo/HP delta was bypassed
+            processPlayerDamage(player, 4.0f, now);
         } else if (!pendingDamageEmitted && pendingDamageSource != null && (now - pendingDamageTimestampMs) >= 35L) {
             // Damage event arrived with zero HP loss (e.g. snowball / resistance / full absorption)
             pendingDamageEmitted = true;
@@ -253,12 +266,13 @@ public final class PlayerHapticsController {
             Vec3 srcPos = pendingDamageSourcePos;
             pendingDamageSource = null;
             pendingDamageSourcePos = null;
-            if (now - lastDamageEmitMs >= 65L) {
-                emitDamage(player, src, srcPos, 2.5f, now);
+            if (now - lastDamageEmitMs >= 110L) {
+                emitDamage(player, src, srcPos, 4.0f, now);
             }
         }
         lastHealth = player.getHealth();
         lastAbsorption = player.getAbsorptionAmount();
+        prevHurtTime = curHurtTime;
 
         // Pending dub beat of heartbeat
         if (pendingDubMs > 0L && now >= pendingDubMs) {
@@ -314,7 +328,8 @@ public final class PlayerHapticsController {
             return;
         }
         long now = System.currentTimeMillis();
-        float delta = lastHealth - newHealth;
+        float currentHp = player.getHealth();
+        float delta = Math.max(lastHealth - newHealth, currentHp - newHealth);
         if (delta > 0.01f) {
             processPlayerDamage(player, delta, now);
         }
@@ -772,12 +787,20 @@ public final class PlayerHapticsController {
             lastPlayerPos = curPos;
         }
 
-        // 5. Swimming water resistance
-        if ((player.isSwimming() || player.isUnderWater()) && player.getDeltaMovement().lengthSqr() > 0.015) {
+        // 5. Water entry splash + subtle active horizontal swimming resistance
+        boolean inWaterNow = player.isInWater();
+        Vec3 vel = player.getDeltaMovement();
+        if (inWaterNow && !wasInWater && (now - lastWaterSplashMs) >= 500L) {
+            lastWaterSplashMs = now;
+            emit(HapticSynthesizer.waterSplash((float) vel.length(), config.environmentIntensity));
+        }
+        wasInWater = inWaterNow;
+
+        if (player.isUnderWater() || player.isSwimming()) {
             if (now - lastSwimPulseMs >= 420L) {
                 lastSwimPulseMs = now;
-                float speed = (float) player.getDeltaMovement().length();
-                emit(HapticSynthesizer.swimStroke(Math.min(1.0f, speed * 4.5f), config.locomotionIntensity));
+                float speed = (float) vel.length();
+                emit(HapticSynthesizer.swimStroke(Math.min(1.0f, speed * 3.0f), config.locomotionIntensity));
             }
         }
 
@@ -831,10 +854,10 @@ public final class PlayerHapticsController {
             emit(HapticSynthesizer.freezingPulse(frozen, config.environmentIntensity));
         }
 
-        // Low oxygen underwater warning
+        // Low oxygen underwater warning (gentle & non-fatiguing)
         int maxAir = Math.max(1, player.getMaxAirSupply());
         float airPct = (float) player.getAirSupply() / maxAir;
-        if (config.environmentalHazards && player.isUnderWater() && airPct < 0.35f && airPct > 0.0f && now - lastLowAirPulseMs >= 850L) {
+        if (config.environmentalHazards && player.isUnderWater() && airPct < 0.30f && airPct > 0.0f && now - lastLowAirPulseMs >= 1400L) {
             lastLowAirPulseMs = now;
             emit(HapticSynthesizer.lowAirPulse(airPct, config.vitalsIntensity));
         }

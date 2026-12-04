@@ -2,6 +2,7 @@ package org.librehaptics.minecraft.mixin;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import org.librehaptics.minecraft.LibreHapticsMod;
@@ -12,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Hooks food &amp; potion consumption completion strictly for the local player.
+ * Hooks food &amp; potion consumption completion and client-side damage events strictly for the local player.
  */
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
@@ -31,5 +32,18 @@ public abstract class LivingEntityMixin {
         if (!using.isEmpty()) {
             ctrl.onConsumeComplete(self, using.copy());
         }
+    }
+
+    @Inject(method = "handleDamageEvent", at = @At("HEAD"))
+    private void librehaptics$onLivingHandleDamageEvent(DamageSource source, CallbackInfo ci) {
+        if (!((Object) this instanceof LocalPlayer self)) {
+            return;
+        }
+        if (self != Minecraft.getInstance().player) {
+            return;
+        }
+        PlayerHapticsController ctrl = LibreHapticsMod.getController();
+        if (ctrl == null) return;
+        ctrl.onDamageEventPacket(self, source, source != null ? source.getSourcePosition() : null);
     }
 }

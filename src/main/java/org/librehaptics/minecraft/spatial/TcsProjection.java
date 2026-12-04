@@ -80,7 +80,7 @@ public final class TcsProjection {
         LHZoneHint zone = LHZoneHint.TORSO;
 
         if (hasExactHitHeight && horizLen < 4.5) {
-            if (dy > 0.36) {
+            if (dy > 0.46) {
                 tcsY = HEAD_Y;
                 zone = LHZoneHint.HEAD;
                 headshot = true;

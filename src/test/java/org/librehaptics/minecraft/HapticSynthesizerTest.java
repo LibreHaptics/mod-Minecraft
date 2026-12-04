@@ -41,20 +41,43 @@ class HapticSynthesizerTest {
     @Test
     void projectileDamageOmitsPenetrationAndHandlesHeadshotCleanly() {
         TcsProjection.HitPoint chestHit = new TcsProjection.HitPoint(0f, 0.25f, 1.0f, LHZoneHint.TORSO, false);
-        List<LHEventPacket> bodyPkts = HapticSynthesizer.damage(HapticSynthesizer.DamageKind.PROJECTILE, 8.0f, chestHit, 1.0f);
+        List<LHEventPacket> bodyPkts = HapticSynthesizer.damage(HapticSynthesizer.DamageKind.PROJECTILE, 2.0f, chestHit, 1.0f);
         assertEquals(1, bodyPkts.size());
         LHEventPacket body = bodyPkts.get(0);
         assertEquals(LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS, body.flags(),
                 "PROJECTILE body hit must set ACTIVE_BRAKING | PREFER_EMS without PENETRATION");
+        assertTrue(body.energy() >= 1.0f, "Even light 2-HP projectile hits must deliver punchy ERM energy (>= 1.0)");
+        assertTrue(body.decayMs() >= 120.0f, "Projectile decay must exceed ERM spin-up window (>= 120ms)");
         assertEquals(LHEffectHash.fnv1a32(HapticSynthesizer.FX_DAMAGE_PROJECTILE), body.effectHash());
 
         TcsProjection.HitPoint headHit = new TcsProjection.HitPoint(0f, TcsProjection.HEAD_Y, 0.75f, LHZoneHint.HEAD, true);
         List<LHEventPacket> headPkts = HapticSynthesizer.damage(HapticSynthesizer.DamageKind.PROJECTILE, 10.0f, headHit, 1.0f);
-        assertEquals(1, headPkts.size());
+        assertEquals(2, headPkts.size(), "Headshot must emit HEAD + companion upper-chest collarbone cue");
         LHEventPacket head = headPkts.get(0);
+        LHEventPacket collar = headPkts.get(1);
         assertEquals(LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS | LHFlags.HEADSHOT, head.flags(),
                 "PROJECTILE headshot must set ACTIVE_BRAKING | PREFER_EMS | HEADSHOT without PENETRATION");
+        assertEquals(LHZoneHint.TORSO, collar.zoneHint());
+        assertNotEquals(0, collar.flags() & LHFlags.SUPPRESS_EMS);
         assertEquals(LHEffectHash.fnv1a32(HapticSynthesizer.FX_DAMAGE_HEADSHOT), head.effectHash());
+        assertEquals(head.effectHash(), collar.effectHash(), "Headshot packets must share effect_hash");
+    }
+
+    @Test
+    void underwaterSwimmingIsFullVestMinimalWhisperAndLowAirIsGentle() {
+        LHEventPacket swim = HapticSynthesizer.swimStroke(1.0f, 1.0f).get(0);
+        assertEquals(0.0f, swim.entryPosZ(), 1e-4f, "Underwater immersion must center at Z=0 for symmetrical front+back coverage");
+        assertTrue(swim.spreadRadius() >= 2.20f, "Underwater immersion must span all torso motors");
+        assertTrue(swim.energy() >= 0.085f && swim.energy() <= 0.125f, "Underwater energy must sit at literal minimum whisper floor");
+        assertNotEquals(0, swim.flags() & LHFlags.SUPPRESS_EMS);
+
+        LHEventPacket lowAir = HapticSynthesizer.lowAirPulse(0.1f, 1.0f).get(0);
+        assertTrue(lowAir.spreadRadius() < 0.80f, "LowAirPulse spread must stay localized (< 0.80)");
+        assertTrue(lowAir.energy() <= 0.35f, "LowAirPulse must stay gentle");
+
+        LHEventPacket splash = HapticSynthesizer.waterSplash(0.5f, 1.0f).get(0);
+        assertEquals(LHEffectHash.fnv1a32(HapticSynthesizer.FX_WATER_SPLASH), splash.effectHash());
+        assertNotEquals(0, splash.flags() & LHFlags.SUPPRESS_EMS);
     }
 
     @Test
@@ -152,6 +175,7 @@ class HapticSynthesizerTest {
         batches.add(HapticSynthesizer.explosionShockwave(0, 0, 5, 0f, 5.0, 18.0f, 1f));
         batches.add(HapticSynthesizer.thunderRumble(10.0, 42.0f, 1f));
         batches.add(HapticSynthesizer.softLanding(3.0f, 1f));
+        batches.add(HapticSynthesizer.waterSplash(0.4f, 1f));
         batches.add(HapticSynthesizer.burningPulse(1f));
         batches.add(HapticSynthesizer.freezingPulse(0.6f, 1f));
         batches.add(HapticSynthesizer.lowAirPulse(0.1f, 1f));

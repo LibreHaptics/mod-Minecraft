@@ -41,10 +41,10 @@ public final class LibreHapticsConfig {
 
     // Fine-tuning multipliers
     public float damageIntensity = 1.0f;
-    public float weaponIntensity = 0.90f;
-    public float environmentIntensity = 0.85f;
-    public float vitalsIntensity = 0.75f;
-    public float locomotionIntensity = 0.65f;
+    public float weaponIntensity = 1.0f;
+    public float environmentIntensity = 1.0f;
+    public float vitalsIntensity = 0.85f;
+    public float locomotionIntensity = 0.85f;
 
     /**
      * Threshold in half-hearts (20 = full health) below which low-health heartbeat activates.

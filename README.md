@@ -96,7 +96,7 @@ Every packet stamps a 32-bit **FNV-1a (ASCII lowercase)** `effect_hash` at byte 
 | `ItemThrow` | `0x3BCB9B26` | `ToolBreak` | `0x838D841A` |
 | `MiningTick` | `0x14F685D8` | `ArmorBreakFeet` | `0x2D0D38CF` |
 | `BlockBreak` | `0x32ABE409` | `ArmorBreakTorso` | `0x8F7C6BCE` |
-| | | `LevelUp` | `0x79D56398` |
+| `WaterSplash` | `0xF195F45F` | `LevelUp` | `0x79D56398` |
 
 ---
 
