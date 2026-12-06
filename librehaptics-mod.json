@@ -19,57 +19,24 @@
       "launchAfterInstall": true,
       "detection": {
         "matchMode": "all",
-        "versionSource": "file_name",
+        "versionSource": "auto",
         "rules": [
           {
             "type": "apk",
             "packageName": "com.qcxr.qcxr"
-          },
-          {
-            "type": "file_prefix",
-            "path": "/sdcard/Android/data/com.qcxr.qcxr/files/instances/1.21.4/mods",
-            "safRelativeSubPath": "mods",
-            "prefix": "librehaptics-minecraft-",
-            "extension": ".jar",
-            "versionRegex": "librehaptics-minecraft-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
           }
         ]
       },
       "install": {
-        "steps": [
-          {
-            "kind": "mod_file",
-            "fileName": "librehaptics-minecraft-1.1.0+mc1.21.4.jar",
-            "assetPattern": "librehaptics-minecraft-*+mc1.21.4.jar",
-            "targetPath": "/sdcard/Android/data/com.qcxr.qcxr/files/instances/1.21.4/mods",
-            "safRelativeSubPath": "mods",
-            "requiresSaf": true,
-            "replacePrefix": "librehaptics-minecraft-",
-            "writeVersionMarker": true,
-            "downloadUrl": "",
-            "sha256": ""
-          }
-        ]
+        "mode": "in_game_mod_manager",
+        "badge": "MODRINTH / GITHUB",
+        "instructions": "Install \"LibreHaptics\" from QuestCraft's built-in Mod Manager (Modrinth), or download the matching JAR from GitHub Releases (LibreHaptics/mod-Minecraft) and copy it into your instance's mods/ folder.",
+        "steps": []
       },
       "uninstall": {
         "uninstallApk": false,
         "removeLocalPack": true,
-        "deleteTrackedFiles": true,
-        "deletePrefixes": [
-          {
-            "path": "/sdcard/Android/data/com.qcxr.qcxr/files/instances/1.21.4/mods",
-            "safRelativeSubPath": "mods",
-            "prefix": "librehaptics-minecraft-"
-          },
-          {
-            "path": "/sdcard/Android/data/com.qcxr.qcxr/files/instances/1.21.4/mods",
-            "safRelativeSubPath": "mods",
-            "prefix": "librehaptics-questcraft-"
-          }
-        ],
-        "preservePaths": [
-          "/sdcard/Android/data/com.qcxr.qcxr/files/instances/1.21.4/saves"
-        ]
+        "deleteTrackedFiles": false
       }
     },
     "pcvr": {

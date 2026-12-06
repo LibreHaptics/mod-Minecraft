@@ -51,7 +51,8 @@ jobs:
           )
           standalone = manifest["targets"]["standalone"]
           assert standalone["androidPackageName"] == "com.qcxr.qcxr"
-          assert standalone["detection"]["versionSource"] == "file_name"
+          assert standalone["install"]["mode"] == "in_game_mod_manager"
+          assert standalone["install"]["steps"] == []
           assert standalone["uninstall"]["uninstallApk"] is False, "uninstallApk MUST be false for QuestCraft"
 
           ref = os.environ.get("GITHUB_REF", "")

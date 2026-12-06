@@ -23,10 +23,10 @@ Streams 64-byte `LH_EventPacket` frames over local UDP (`127.0.0.1:19800`) to **
 ## Installation
 
 ### Meta Quest (QuestCraft)
-- **Recommended:** Open **LibreHaptics Player Lite**, refresh the catalog (`↻ GitHub`), select **Minecraft (QuestCraft / Vivecraft / Fabric)**, and tap **Install**.
-- **Manual (ADB):** Download `librehaptics-minecraft-<ver>+mc<mc_ver>.jar` from **GitHub Releases** and push to your instance `mods/` folder, or run:
+- **In-Game Mod Manager (Modrinth):** Open **QuestCraft** → **Mod Manager**, search for **LibreHaptics**, and install the matching Fabric build for your Minecraft instance.
+- **Manual (GitHub Releases / ADB):** Download `librehaptics-minecraft-<ver>+mc<mc_ver>.jar` from **GitHub Releases** and copy it into `/sdcard/Android/data/com.qcxr.qcxr/files/instances/<version>/mods/`, or run:
   ```bash
-  ./deploy-to-quest.sh              # defaults: MC 1.21.4, instance 1.21.4
+  ./deploy-to-quest.sh 1.21.5 1.21.5
   ```
 
 ### PCVR (Fabric + Vivecraft) & PC Flat (Fabric)
