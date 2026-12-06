@@ -10,13 +10,13 @@ Streams 64-byte `LH_EventPacket` frames over local UDP (`127.0.0.1:19800`) to **
 
 | Minecraft | Java | Fabric Loader | Release JAR |
 |---|---|---|---|
-| `1.20.1` | `>= 17` | `>= 0.16.0` | `librehaptics-minecraft-1.1.0+mc1.20.1.jar` |
-| `1.20.4` | `>= 17` | `>= 0.16.0` | `librehaptics-minecraft-1.1.0+mc1.20.4.jar` |
-| `1.21.1` | `>= 21` | `>= 0.16.0` | `librehaptics-minecraft-1.1.0+mc1.21.1.jar` |
-| `1.21.4` | `>= 21` | `>= 0.16.0` | `librehaptics-minecraft-1.1.0+mc1.21.4.jar` *(QuestCraft 6.0.0 default)* |
-| `1.21.5` | `>= 21` | `>= 0.16.10` | `librehaptics-minecraft-1.1.0+mc1.21.5.jar` |
-| `1.21.8` | `>= 21` | `>= 0.16.14` | `librehaptics-minecraft-1.1.0+mc1.21.8.jar` |
-| `1.21.11` | `>= 21` | `>= 0.17.3` | `librehaptics-minecraft-1.1.0+mc1.21.11.jar` |
+| `1.20.1` | `>= 17` | `>= 0.16.0` | `librehaptics-minecraft-1.1.1+mc1.20.1.jar` |
+| `1.20.4` | `>= 17` | `>= 0.16.0` | `librehaptics-minecraft-1.1.1+mc1.20.4.jar` |
+| `1.21.1` | `>= 21` | `>= 0.16.0` | `librehaptics-minecraft-1.1.1+mc1.21.1.jar` |
+| `1.21.4` | `>= 21` | `>= 0.16.0` | `librehaptics-minecraft-1.1.1+mc1.21.4.jar` *(QuestCraft 6.0.0 default)* |
+| `1.21.5` | `>= 21` | `>= 0.16.10` | `librehaptics-minecraft-1.1.1+mc1.21.5.jar` |
+| `1.21.8` | `>= 21` | `>= 0.16.14` | `librehaptics-minecraft-1.1.1+mc1.21.8.jar` |
+| `1.21.11` | `>= 21` | `>= 0.17.3` | `librehaptics-minecraft-1.1.1+mc1.21.11.jar` |
 
 ---
 

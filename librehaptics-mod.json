@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "mod-Minecraft",
   "name": "Minecraft (QuestCraft / Vivecraft / Fabric)",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "LibreHaptics",
   "description": "Full-body haptics for Minecraft 1.20.1–1.21.11 on QuestCraft, PCVR Vivecraft, and desktop Fabric. Feel directional damage, combat and shield blocks, bow draw, climbing, rowing, explosions, weather, and low-health heartbeat.",
   "protocols": [
@@ -58,7 +58,7 @@
         "steps": [
           {
             "kind": "mod_file",
-            "fileName": "librehaptics-minecraft-1.1.0+mc1.21.4.jar",
+            "fileName": "librehaptics-minecraft-1.1.1+mc1.21.4.jar",
             "assetPattern": "librehaptics-minecraft-*+mc1.21.4.jar",
             "targetPath": "mods",
             "replacePrefix": "librehaptics-minecraft-",
@@ -103,7 +103,7 @@
         "steps": [
           {
             "kind": "mod_file",
-            "fileName": "librehaptics-minecraft-1.1.0+mc1.21.4.jar",
+            "fileName": "librehaptics-minecraft-1.1.1+mc1.21.4.jar",
             "assetPattern": "librehaptics-minecraft-*+mc1.21.4.jar",
             "targetPath": "mods",
             "replacePrefix": "librehaptics-minecraft-",
