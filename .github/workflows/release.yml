@@ -180,4 +180,4 @@ jobs:
             echo "::notice::MODRINTH_TOKEN secret is not set; skipping Modrinth upload."
             exit 0
           fi
-          python3 scripts/publish-modrinth.py --project librehaptics
+          python3 scripts/publish-modrinth.py --project librehaptics --no-sync-readme

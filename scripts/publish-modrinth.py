@@ -225,23 +225,33 @@ def main() -> int:
     project = json.loads(body)
     project_id = project["id"]
     project_slug = project.get("slug", args.project)
-    print(f"Resolved Modrinth project: {project_slug} (id={project_id}, status={project.get('status')})")
+    print(
+        f"Resolved Modrinth project: {project_slug} (id={project_id}, status={project.get('status')})",
+        flush=True,
+    )
 
     status, body = api_request("GET", f"/project/{project_id}/version", token, user_agent)
-    if status != 200:
+    if status == 200:
+        existing_versions = {v.get("version_number") for v in json.loads(body)}
+    elif status in (401, 403, 404):
+        print(
+            f"[INFO] Could not list existing versions (HTTP {status}; normal for draft projects or PAT without Read versions). Proceeding to upload.",
+            flush=True,
+        )
+        existing_versions = set()
+    else:
         print(
             f"[ERROR] Failed to list existing versions (HTTP {status}): {body}",
             file=sys.stderr,
         )
         return 1
-    existing_versions = {v.get("version_number") for v in json.loads(body)}
 
     published_count = 0
     skipped_count = 0
 
     for mc, version_number, jar_name, jar_path in uploads:
         if version_number in existing_versions:
-            print(f"[SKIP] {version_number} already exists on Modrinth.")
+            print(f"[SKIP] {version_number} already exists on Modrinth.", flush=True)
             skipped_count += 1
             continue
 
@@ -274,6 +284,10 @@ def main() -> int:
             body=mp_body,
             content_type=mp_ct,
         )
+        if status == 400 and "already exists" in resp_body.lower():
+            print(f"[SKIP] {version_number} already exists on Modrinth.", flush=True)
+            skipped_count += 1
+            continue
         if status not in (200, 201):
             print(
                 f"[ERROR] Failed to upload {version_number} (HTTP {status}): {resp_body}",
@@ -284,7 +298,8 @@ def main() -> int:
         created = json.loads(resp_body)
         ver_id = created.get("id", "unknown")
         print(
-            f"[OK] Published {version_number} (MC {mc}) -> https://modrinth.com/project/{project_slug}/version/{ver_id}"
+            f"[OK] Published {version_number} (MC {mc}) -> https://modrinth.com/project/{project_slug}/version/{ver_id}",
+            flush=True,
         )
         published_count += 1
 
