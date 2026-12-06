@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      publish_modrinth:
+        description: 'Publish current mod_version JARs to Modrinth (skips already-published versions)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -17,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Validate versions.json, gradle.properties, and librehaptics-mod.json (Schema v3)
         run: |
@@ -157,3 +165,19 @@ jobs:
             dist/librehaptics-minecraft-*.jar
             dist/librehaptics-minecraft-*.jar.sha256
           generate_release_notes: true
+
+      - name: Publish to Modrinth
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_modrinth == true)
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_REQUIRED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_modrinth == true }}
+        run: |
+          if [[ -z "${MODRINTH_TOKEN:-}" ]]; then
+            if [[ "${MODRINTH_REQUIRED}" == "true" ]]; then
+              echo "::error::MODRINTH_TOKEN secret is not configured in repository settings."
+              exit 1
+            fi
+            echo "::notice::MODRINTH_TOKEN secret is not set; skipping Modrinth upload."
+            exit 0
+          fi
+          python3 scripts/publish-modrinth.py --project librehaptics
