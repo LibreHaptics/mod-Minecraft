@@ -40,9 +40,18 @@ def infer_version_type(mod_version: str) -> str:
     return "release"
 
 
-def build_changelog(mod_version: str) -> str:
+def build_changelog(mod_version: str, changelog_file: str = "") -> str:
     repo = os.environ.get("GITHUB_REPOSITORY", "LibreHaptics/mod-Minecraft")
     release_url = f"https://github.com/{repo}/releases/tag/v{mod_version}"
+
+    if changelog_file and os.path.isfile(changelog_file):
+        with open(changelog_file, "r", encoding="utf-8") as cf:
+            custom_text = cf.read().strip()
+        if custom_text:
+            if release_url in custom_text:
+                return custom_text
+            return f"Full release notes and checksums: {release_url}\n\n{custom_text}"
+
     lines = [f"Full release notes and checksums: {release_url}"]
 
     try:
@@ -173,6 +182,7 @@ def main() -> int:
     parser.add_argument("--props-file", default="gradle.properties", help="Path to gradle.properties")
     parser.add_argument("--readme-file", default="README.md", help="Path to README.md for body sync")
     parser.add_argument("--no-sync-readme", action="store_true", help="Skip syncing README.md to project body")
+    parser.add_argument("--changelog-file", default="", help="Optional path to a pre-generated Markdown changelog file")
     parser.add_argument("--dry-run", action="store_true", help="Validate and print payloads without uploading")
     args = parser.parse_args()
 
@@ -185,7 +195,7 @@ def main() -> int:
     with open(args.versions_file, "r", encoding="utf-8") as f:
         mc_entries = json.load(f)["versions"]
 
-    changelog = build_changelog(mod_version)
+    changelog = build_changelog(mod_version, args.changelog_file)
 
     # Verify all JARs exist before touching the network.
     uploads: list[tuple[str, str, str, str]] = []
