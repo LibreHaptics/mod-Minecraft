@@ -8,6 +8,16 @@ on:
     branches: [ main ]
   workflow_dispatch:
     inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.2); defaults to v<mod_version> from gradle.properties'
+        type: string
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publish GitHub Release (false = build/test + AI changelog dry-run only)'
+        type: boolean
+        required: false
+        default: false
       publish_modrinth:
         description: 'Publish current mod_version JARs to Modrinth (skips already-published versions)'
         type: boolean
@@ -160,11 +170,11 @@ jobs:
       - name: Resolve release tag for changelog
         id: release_meta
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            MOD_VER="$(python3 -c '
+          MOD_VER="$(python3 -c '
           for line in open("gradle.properties", encoding="utf-8"):
               line = line.strip()
               if line and not line.startswith("#") and "=" in line:
@@ -173,9 +183,21 @@ jobs:
                       print(v.strip())
                       break
           ')"
-            TAG="v${MOD_VER}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            SHOULD_PUBLISH="true"
+          else
+            TAG="${INPUT_TAG:-v${MOD_VER}}"
+            SHOULD_PUBLISH="${INPUT_PUBLISH:-false}"
+          fi
+          TAG_VER="${TAG#v}"
+          TAG_VER="${TAG_VER#V}"
+          if [[ "${SHOULD_PUBLISH}" == "true" && "${TAG_VER}" != "${MOD_VER}" ]]; then
+            echo "::error::Release tag version ('${TAG_VER}') does not match gradle.properties mod_version ('${MOD_VER}')."
+            exit 1
           fi
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "should_publish=${SHOULD_PUBLISH}" >> "${GITHUB_OUTPUT}"
 
       - name: Generate AI release notes
         id: ai_changelog
@@ -188,9 +210,10 @@ jobs:
           fetch_history: "false"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.release_meta.outputs.should_publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
           files: |
             dist/librehaptics-minecraft-*.jar
             dist/librehaptics-minecraft-*.jar.sha256
