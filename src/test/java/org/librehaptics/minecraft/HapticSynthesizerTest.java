@@ -30,10 +30,14 @@ class HapticSynthesizerTest {
                 assertEquals(batchHash, p.effectHash(),
                         "All packets in DamageKind " + kind + " batch must share the same effect_hash for deduplication");
                 assertTrue(p.energy() > 0.1f, "Energy must be positive for " + kind);
-                assertTrue(p.spreadRadius() >= 0.45f, "Spread must span 4x5 vest grid for " + kind);
+                assertTrue(p.spreadRadius() >= 0.42f, "Spread must match adaptive 4x5 topology for " + kind);
                 boolean hasPrefer = (p.flags() & LHFlags.PREFER_EMS) != 0;
                 boolean hasSuppress = (p.flags() & LHFlags.SUPPRESS_EMS) != 0;
                 assertTrue(hasPrefer ^ hasSuppress, "DamageKind " + kind + " must explicitly set either PREFER_EMS or SUPPRESS_EMS");
+                if (p.zoneHint() == LHZoneHint.TORSO || p.zoneHint() == LHZoneHint.HEAD || p.zoneHint() == LHZoneHint.FEET) {
+                    assertEquals(0, p.flags() & LHFlags.PREFER_EMS,
+                            "Safety invariant: TORSO/HEAD/FEET must NEVER set PREFER_EMS (" + kind + ")");
+                }
             }
         }
     }
@@ -44,10 +48,11 @@ class HapticSynthesizerTest {
         List<LHEventPacket> bodyPkts = HapticSynthesizer.damage(HapticSynthesizer.DamageKind.PROJECTILE, 2.0f, chestHit, 1.0f);
         assertEquals(1, bodyPkts.size());
         LHEventPacket body = bodyPkts.get(0);
-        assertEquals(LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS, body.flags(),
-                "PROJECTILE body hit must set ACTIVE_BRAKING | PREFER_EMS without PENETRATION");
-        assertTrue(body.energy() >= 1.0f, "Even light 2-HP projectile hits must deliver punchy ERM energy (>= 1.0)");
-        assertTrue(body.decayMs() >= 120.0f, "Projectile decay must exceed ERM spin-up window (>= 120ms)");
+        assertEquals(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS, body.flags(),
+                "Light 2-HP PROJECTILE torso hit must set ACTIVE_BRAKING | SUPPRESS_EMS without PENETRATION or PREFER_EMS");
+        assertTrue(body.energy() >= 0.35f && body.energy() <= 0.70f,
+                "Light 2-HP projectile hit scales proportionally for Loom v2 (actual=" + body.energy() + ")");
+        assertTrue(body.decayMs() >= 115.0f, "Projectile decay must exceed ERM spin-up window (>= 115ms)");
         assertEquals(LHEffectHash.fnv1a32(HapticSynthesizer.FX_DAMAGE_PROJECTILE), body.effectHash());
 
         TcsProjection.HitPoint headHit = new TcsProjection.HitPoint(0f, TcsProjection.HEAD_Y, 0.75f, LHZoneHint.HEAD, true);
@@ -55,8 +60,8 @@ class HapticSynthesizerTest {
         assertEquals(2, headPkts.size(), "Headshot must emit HEAD + companion upper-chest collarbone cue");
         LHEventPacket head = headPkts.get(0);
         LHEventPacket collar = headPkts.get(1);
-        assertEquals(LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS | LHFlags.HEADSHOT, head.flags(),
-                "PROJECTILE headshot must set ACTIVE_BRAKING | PREFER_EMS | HEADSHOT without PENETRATION");
+        assertEquals(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS | LHFlags.HEADSHOT | LHFlags.BYPASS_LIMITER, head.flags(),
+                "Heavy PROJECTILE headshot must set ACTIVE_BRAKING | SUPPRESS_EMS | HEADSHOT | BYPASS_LIMITER");
         assertEquals(LHZoneHint.TORSO, collar.zoneHint());
         assertNotEquals(0, collar.flags() & LHFlags.SUPPRESS_EMS);
         assertEquals(LHEffectHash.fnv1a32(HapticSynthesizer.FX_DAMAGE_HEADSHOT), head.effectHash());
@@ -64,12 +69,16 @@ class HapticSynthesizerTest {
     }
 
     @Test
-    void underwaterSwimmingIsFullVestMinimalWhisperAndLowAirIsGentle() {
+    void underwaterSwimmingIsLocalizedGentleAndWave6Sustained() {
         LHEventPacket swim = HapticSynthesizer.swimStroke(1.0f, 1.0f).get(0);
-        assertEquals(0.0f, swim.entryPosZ(), 1e-4f, "Underwater immersion must center at Z=0 for symmetrical front+back coverage");
-        assertTrue(swim.spreadRadius() >= 2.20f, "Underwater immersion must span all torso motors");
-        assertTrue(swim.energy() >= 0.085f && swim.energy() <= 0.125f, "Underwater energy must sit at literal minimum whisper floor");
+        assertEquals(0.65f, swim.entryPosZ(), 1e-4f, "Localized front-chest swim cue sits at Z=0.65");
+        assertEquals(0.75f, swim.spreadRadius(), 1e-4f, "Swim spread must stay localized (< 1.0)");
+        assertTrue(swim.energy() >= 0.14f && swim.energy() <= 0.26f, "Swim energy must clear ERM threshold in 0.14..0.26");
+        assertEquals(0.20f, swim.attackSharpness(), 1e-4f);
+        assertEquals(LHWaveShape.TRIANGLE, swim.waveShape());
         assertNotEquals(0, swim.flags() & LHFlags.SUPPRESS_EMS);
+        assertEquals(LHFlags.REPLACE_BY_HASH, swim.flags() & LHFlags.REPLACE_BY_HASH);
+        assertEquals(0, swim.flags() & LHFlags.SUSTAINED, "Slow 420ms swimStroke must NOT set SUSTAINED");
 
         LHEventPacket lowAir = HapticSynthesizer.lowAirPulse(0.1f, 1.0f).get(0);
         assertTrue(lowAir.spreadRadius() < 0.80f, "LowAirPulse spread must stay localized (< 0.80)");
@@ -109,8 +118,8 @@ class HapticSynthesizerTest {
         assertEquals(LHZoneHint.TORSO, p.zoneHint());
         assertEquals(1.0f, p.entryPosX(), 1e-4f);
         assertEquals(0.0f, p.entryPosZ(), 1e-4f);
-        assertNotEquals(0, p.flags() & LHFlags.PREFER_EMS);
-        assertEquals(0, p.flags() & LHFlags.SUPPRESS_EMS);
+        assertEquals(0, p.flags() & LHFlags.PREFER_EMS, "Torso flank hit must NEVER set PREFER_EMS");
+        assertNotEquals(0, p.flags() & LHFlags.SUPPRESS_EMS);
     }
 
     @Test
@@ -217,6 +226,9 @@ class HapticSynthesizerTest {
                 boolean prefer = (p.flags() & LHFlags.PREFER_EMS) != 0;
                 boolean suppress = (p.flags() & LHFlags.SUPPRESS_EMS) != 0;
                 assertTrue(prefer ^ suppress, "Every packet must explicitly set PREFER_EMS xor SUPPRESS_EMS");
+                if (p.zoneHint() == LHZoneHint.TORSO || p.zoneHint() == LHZoneHint.HEAD || p.zoneHint() == LHZoneHint.FEET) {
+                    assertFalse(prefer, "TORSO/HEAD/FEET must never set PREFER_EMS");
+                }
                 assertEquals(batchHash, p.effectHash(), "Multi-packet batch must share one effect_hash");
             }
         }
@@ -234,5 +246,48 @@ class HapticSynthesizerTest {
         assertEquals(1, HapticSynthesizer.backpackHolster(true, 1.0f).size());
         assertEquals(2, HapticSynthesizer.rowStroke(true, 0.8f, 1.0f).size());
         assertEquals(1, HapticSynthesizer.fireworkBoost(1.0f).size());
+    }
+
+    @Test
+    void uncorkedDamageScalingEquipmentBreakTorsoCuesAndWave6ContinuousLoops() {
+        TcsProjection.HitPoint front = new TcsProjection.HitPoint(0f, 0.2f, 1.0f, LHZoneHint.TORSO, false);
+
+        LHEventPacket graze = HapticSynthesizer.damage(HapticSynthesizer.DamageKind.MELEE, 1.0f, front, 1.0f).get(0);
+        LHEventPacket heavy = HapticSynthesizer.damage(HapticSynthesizer.DamageKind.MELEE, 10.0f, front, 1.0f).get(0);
+        assertEquals(0, graze.flags() & LHFlags.BYPASS_LIMITER, "Light graze must not bypass limiter");
+        assertNotEquals(0, heavy.flags() & LHFlags.BYPASS_LIMITER, "Heavy hit must set BYPASS_LIMITER");
+        assertTrue(graze.energy() >= 0.34f && graze.energy() <= 0.50f);
+        assertTrue(heavy.energy() >= 1.15f && heavy.energy() > graze.energy() * 2.0f);
+
+        // Equipment break HEAD & FEET include companion TORSO cues with SUPPRESS_EMS and shared hash
+        List<LHEventPacket> headBreak = HapticSynthesizer.equipmentBreak(LHZoneHint.HEAD, 1.0f);
+        assertEquals(2, headBreak.size());
+        assertEquals(LHZoneHint.HEAD, headBreak.get(0).zoneHint());
+        assertEquals(LHZoneHint.TORSO, headBreak.get(1).zoneHint());
+        assertNotEquals(0, headBreak.get(1).flags() & LHFlags.SUPPRESS_EMS);
+        assertEquals(headBreak.get(0).effectHash(), headBreak.get(1).effectHash());
+
+        List<LHEventPacket> feetBreak = HapticSynthesizer.equipmentBreak(LHZoneHint.FEET, 1.0f);
+        assertEquals(2, feetBreak.size());
+        assertEquals(LHZoneHint.FEET, feetBreak.get(0).zoneHint());
+        assertEquals(LHZoneHint.TORSO, feetBreak.get(1).zoneHint());
+        assertEquals(0, feetBreak.get(0).flags() & LHFlags.PREFER_EMS);
+        assertNotEquals(0, feetBreak.get(1).flags() & LHFlags.SUPPRESS_EMS);
+        assertEquals(feetBreak.get(0).effectHash(), feetBreak.get(1).effectHash());
+
+        // Slow continuous loops (>= 160 ms) set REPLACE_BY_HASH | SUPPRESS_EMS without SUSTAINED watchdog
+        for (LHEventPacket p : List.of(
+                HapticSynthesizer.burningPulse(1.0f).get(0),
+                HapticSynthesizer.freezingPulse(0.5f, 1.0f).get(0),
+                HapticSynthesizer.swimStroke(0.5f, 1.0f).get(0),
+                HapticSynthesizer.elytraWind(1.2f, 1.0f).get(0),
+                HapticSynthesizer.rainDrop(0.1f, true, 1.0f).get(0))) {
+            int expected = LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH;
+            assertEquals(expected, p.flags() & expected);
+            assertEquals(0, p.flags() & LHFlags.SUSTAINED, "Slow loops (>= 160 ms) must omit SUSTAINED");
+        }
+        LHEventPacket rain = HapticSynthesizer.rainDrop(0.2f, true, 1.0f).get(0);
+        assertEquals(75.0f, rain.decayMs(), 1e-4f);
+        assertEquals(0.30f, rain.attackSharpness(), 1e-4f);
     }
 }

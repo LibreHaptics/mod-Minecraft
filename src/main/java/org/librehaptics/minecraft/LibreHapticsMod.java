@@ -63,6 +63,13 @@ public final class LibreHapticsMod implements ClientModInitializer {
             }
         });
 
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> {
+            PlayerHapticsController ctrl = controller;
+            if (ctrl != null) {
+                ctrl.onWorldJoin();
+            }
+        });
+
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
             PlayerHapticsController ctrl = controller;
             if (ctrl != null) {
@@ -70,9 +77,12 @@ public final class LibreHapticsMod implements ClientModInitializer {
             }
         });
 
+        udpClient.sendSetActiveGame(HapticSynthesizer.GAME_ID);
+
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
             PlayerHapticsController ctrl = controller;
             if (ctrl != null) {
+                ctrl.stopAllSustained();
                 ctrl.getClient().close();
             }
         });

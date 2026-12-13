@@ -31,6 +31,8 @@ import java.util.List;
  */
 public final class HapticSynthesizer {
 
+    public static final String GAME_ID = "mod-Minecraft";
+
     // =========================================================================
     // Canonical Effect Names (metadata.id for LHFX v1.1 overrides & muting)
     // =========================================================================
@@ -154,8 +156,8 @@ public final class HapticSynthesizer {
     private static final int H_THUNDER_RUMBLE = LHEffectHash.fnv1a32(FX_THUNDER_RUMBLE);
     private static final int H_SOFT_LANDING = LHEffectHash.fnv1a32(FX_SOFT_LANDING);
     private static final int H_WATER_SPLASH = LHEffectHash.fnv1a32(FX_WATER_SPLASH);
-    private static final int H_BURNING_PULSE = LHEffectHash.fnv1a32(FX_BURNING_PULSE);
-    private static final int H_FREEZING_PULSE = LHEffectHash.fnv1a32(FX_FREEZING_PULSE);
+    public static final int H_BURNING_PULSE = LHEffectHash.fnv1a32(FX_BURNING_PULSE);
+    public static final int H_FREEZING_PULSE = LHEffectHash.fnv1a32(FX_FREEZING_PULSE);
     private static final int H_LOW_AIR_PULSE = LHEffectHash.fnv1a32(FX_LOW_AIR_PULSE);
     private static final int H_HEARTBEAT_LUB = LHEffectHash.fnv1a32(FX_HEARTBEAT_LUB);
     private static final int H_HEARTBEAT_DUB = LHEffectHash.fnv1a32(FX_HEARTBEAT_DUB);
@@ -168,12 +170,12 @@ public final class HapticSynthesizer {
 
     private static final int H_CLIMB_LATCH = LHEffectHash.fnv1a32(FX_CLIMB_LATCH);
     private static final int H_BACKPACK_HOLSTER = LHEffectHash.fnv1a32(FX_BACKPACK_HOLSTER);
-    private static final int H_SWIM_STROKE = LHEffectHash.fnv1a32(FX_SWIM_STROKE);
+    public static final int H_SWIM_STROKE = LHEffectHash.fnv1a32(FX_SWIM_STROKE);
     private static final int H_ROW_STROKE = LHEffectHash.fnv1a32(FX_ROW_STROKE);
     private static final int H_TELEPORT_WHOOSH = LHEffectHash.fnv1a32(FX_TELEPORT_WHOOSH);
-    private static final int H_ELYTRA_WIND = LHEffectHash.fnv1a32(FX_ELYTRA_WIND);
+    public static final int H_ELYTRA_WIND = LHEffectHash.fnv1a32(FX_ELYTRA_WIND);
     private static final int H_FIREWORK_BOOST = LHEffectHash.fnv1a32(FX_FIREWORK_BOOST);
-    private static final int H_RAIN_DROP = LHEffectHash.fnv1a32(FX_RAIN_DROP);
+    public static final int H_RAIN_DROP = LHEffectHash.fnv1a32(FX_RAIN_DROP);
     private static final int H_TOTEM_POP = LHEffectHash.fnv1a32(FX_TOTEM_POP);
     private static final int H_PLAYER_DEATH = LHEffectHash.fnv1a32(FX_PLAYER_DEATH);
     private static final int H_PORTAL_WARP = LHEffectHash.fnv1a32(FX_PORTAL_WARP);
@@ -224,18 +226,20 @@ public final class HapticSynthesizer {
      * @param scale        category intensity multiplier
      */
     public static List<LHEventPacket> damage(DamageKind kind, float damageAmount, TcsProjection.HitPoint hit, float scale) {
-        // Normalized 0..1 curve: 1 HP -> 0.12, 4 HP (2 hearts) -> 0.40, 10+ HP (5+ hearts) -> 1.0
-        float dmgT = clamp(damageAmount / 10.0f, 0.12f, 1.0f);
+        // Normalized 0..1 curve calibrated for uncorked Loom v2+v3 dynamics (light graze ~0.35 -> heavy >= 1.22)
+        float dmgT = clamp(damageAmount / 10.0f, 0.05f, 1.0f);
+        int heavyFlag = (damageAmount >= 8.0f) ? LHFlags.BYPASS_LIMITER : 0;
         List<LHEventPacket> out = new ArrayList<>(3);
 
         switch (kind) {
             case PROJECTILE -> {
                 TcsProjection.HitPoint hp = hit != null ? hit : new TcsProjection.HitPoint(0f, 0.30f, 1.0f, LHZoneHint.TORSO, false);
-                // ABI v1.1: NEVER set LHFlags.PENETRATION on PARAMETRIC (C.1) payloads!
-                int flags = LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS | (hp.isHeadshot() ? LHFlags.HEADSHOT : 0);
-                float spread = hp.zoneHint() == LHZoneHint.HEAD ? 0.85f : lerp(0.46f, 0.62f, dmgT);
-                float energy = lerp(1.05f, 1.80f, dmgT) * scale;
-                float decay = lerp(130f, 185f, dmgT);
+                // ABI v1.1: NEVER set LHFlags.PENETRATION on C.1 PARAMETRIC payloads and NEVER set PREFER_EMS on torso/head/feet.
+                int flags = LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS | heavyFlag
+                        | (hp.isHeadshot() ? (LHFlags.HEADSHOT | LHFlags.BYPASS_LIMITER) : 0);
+                float spread = hp.zoneHint() == LHZoneHint.HEAD ? 0.68f : lerp(0.42f, 0.58f, dmgT);
+                float energy = lerp(0.36f, 1.25f, dmgT) * scale;
+                float decay = lerp(120f, 175f, dmgT);
                 int hash = hp.isHeadshot() ? H_DAMAGE_HEADSHOT : H_DAMAGE_PROJECTILE;
                 addTorsoOrFlank(out, hp, spread, energy, 0.94f, 185f, -95f, decay,
                         LHWaveShape.IMPULSE, LHBusId.CRITICAL_IMPACT, flags, hash);
@@ -243,10 +247,11 @@ public final class HapticSynthesizer {
             }
             case MELEE -> {
                 TcsProjection.HitPoint hp = hit != null ? hit : new TcsProjection.HitPoint(0f, 0.15f, 1.0f, LHZoneHint.TORSO, false);
-                int flags = LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS | (hp.isHeadshot() ? LHFlags.HEADSHOT : 0);
-                float spread = hp.zoneHint() == LHZoneHint.HEAD ? 0.85f : lerp(0.56f, 0.74f, dmgT);
-                float energy = lerp(0.95f, 1.75f, dmgT) * scale;
-                float decay = lerp(140f, 210f, dmgT);
+                int flags = LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS | heavyFlag
+                        | (hp.isHeadshot() ? (LHFlags.HEADSHOT | LHFlags.BYPASS_LIMITER) : 0);
+                float spread = hp.zoneHint() == LHZoneHint.HEAD ? 0.68f : lerp(0.50f, 0.72f, dmgT);
+                float energy = lerp(0.35f, 1.22f, dmgT) * scale;
+                float decay = lerp(130f, 195f, dmgT);
                 int hash = hp.isHeadshot() ? H_DAMAGE_HEADSHOT : H_DAMAGE_MELEE;
                 addTorsoOrFlank(out, hp, spread, energy, 0.88f, 125f, -48f, decay,
                         LHWaveShape.SINE, LHBusId.CRITICAL_IMPACT, flags, hash);
@@ -262,11 +267,11 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.SUPPRESS_EMS)
                         .pos(cx, cy, cz)
                         .spread(2.15f)
-                        .energy(lerp(1.25f, 1.85f, dmgT) * scale)
+                        .energy(lerp(0.75f, 1.40f, dmgT) * scale)
                         .sharpness(0.78f)
                         .freq(32f)
                         .glide(-12f)
-                        .decayMs(lerp(300f, 440f, dmgT))
+                        .decayMs(lerp(280f, 420f, dmgT))
                         .wave(LHWaveShape.NOISE)
                         .effectHash(H_DAMAGE_EXPLOSION)
                         .build());
@@ -276,27 +281,27 @@ public final class HapticSynthesizer {
                 out.add(LHEventPacket.builder()
                         .bus(LHBusId.CRITICAL_IMPACT)
                         .zone(LHZoneHint.FEET)
-                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS | heavyFlag)
                         .pos(0f, TcsProjection.FEET_Y, 0f)
                         .spread(1.30f)
-                        .energy(lerp(0.95f, 1.65f, dmgT) * scale)
+                        .energy(lerp(0.40f, 1.25f, dmgT) * scale)
                         .sharpness(0.75f)
                         .freq(44f)
                         .glide(20f)
-                        .decayMs(lerp(165f, 235f, dmgT))
+                        .decayMs(lerp(150f, 225f, dmgT))
                         .wave(LHWaveShape.SINE)
                         .effectHash(H_DAMAGE_FALL)
                         .build());
                 out.add(LHEventPacket.builder()
                         .bus(LHBusId.CRITICAL_IMPACT)
                         .zone(LHZoneHint.TORSO)
-                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS | heavyFlag)
                         .pos(0f, -0.75f, 0.0f)
                         .spread(1.45f)
-                        .energy(lerp(0.82f, 1.45f, dmgT) * scale)
+                        .energy(lerp(0.35f, 1.10f, dmgT) * scale)
                         .sharpness(0.60f)
                         .freq(52f)
-                        .decayMs(lerp(155f, 220f, dmgT))
+                        .decayMs(lerp(145f, 210f, dmgT))
                         .wave(LHWaveShape.SINE)
                         .effectHash(H_DAMAGE_FALL)
                         .build());
@@ -308,33 +313,33 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.0f, 0.30f)
                         .spread(1.75f)
-                        .energy(lerp(0.72f, 1.35f, dmgT) * scale)
-                        .sharpness(0.45f)
+                        .energy(lerp(0.36f, 0.95f, dmgT) * scale)
+                        .sharpness(0.40f)
                         .freq(145f)
-                        .decayMs(200f)
+                        .decayMs(190f)
                         .wave(LHWaveShape.NOISE)
                         .effectHash(H_DAMAGE_FIRE)
                         .build());
             }
             case LIGHTNING -> {
-                // High-voltage full-body + dual arm EMS jolt (shared H_DAMAGE_LIGHTNING)
+                // High-voltage full-body + dual arm EMS jolt (PREFER_EMS strictly on arms, SUPPRESS_EMS on torso)
                 out.add(LHEventPacket.builder()
                         .bus(LHBusId.CRITICAL_IMPACT)
                         .zone(LHZoneHint.TORSO)
-                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.PREFER_EMS)
+                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.25f, 0.20f)
                         .spread(2.20f)
-                        .energy(1.70f * scale)
+                        .energy(1.35f * scale)
                         .sharpness(1.0f)
                         .freq(240f)
-                        .decayMs(240f)
+                        .decayMs(220f)
                         .wave(LHWaveShape.SQUARE)
                         .effectHash(H_DAMAGE_LIGHTNING)
                         .build());
                 out.add(armPulse(false, LHBusId.CRITICAL_IMPACT, LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.PREFER_EMS,
-                        1.35f * scale, 1.0f, 220f, 175f, LHWaveShape.SQUARE, H_DAMAGE_LIGHTNING));
+                        1.10f * scale, 1.0f, 220f, 165f, LHWaveShape.SQUARE, H_DAMAGE_LIGHTNING));
                 out.add(armPulse(true, LHBusId.CRITICAL_IMPACT, LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.PREFER_EMS,
-                        1.35f * scale, 1.0f, 220f, 175f, LHWaveShape.SQUARE, H_DAMAGE_LIGHTNING));
+                        1.10f * scale, 1.0f, 220f, 165f, LHWaveShape.SQUARE, H_DAMAGE_LIGHTNING));
             }
             case DROWNING -> {
                 out.add(LHEventPacket.builder()
@@ -343,11 +348,11 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.35f, 0.90f)
                         .spread(0.85f)
-                        .energy(lerp(0.65f, 1.15f, dmgT) * scale)
+                        .energy(lerp(0.38f, 0.85f, dmgT) * scale)
                         .sharpness(0.28f)
                         .freq(46f)
                         .glide(-15f)
-                        .decayMs(260f)
+                        .decayMs(240f)
                         .wave(LHWaveShape.SINE)
                         .effectHash(H_DAMAGE_DROWNING)
                         .build());
@@ -359,18 +364,18 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.20f, 0.20f)
                         .spread(1.65f)
-                        .energy(lerp(0.60f, 1.05f, dmgT) * scale)
-                        .sharpness(0.38f)
+                        .energy(lerp(0.35f, 0.80f, dmgT) * scale)
+                        .sharpness(0.34f)
                         .freq(250f)
-                        .decayMs(190f)
+                        .decayMs(180f)
                         .wave(LHWaveShape.TRIANGLE)
                         .effectHash(H_DAMAGE_FREEZING)
                         .build());
             }
             case PRICKLY -> {
                 TcsProjection.HitPoint hp = hit != null ? hit : new TcsProjection.HitPoint(0f, -0.10f, 1.0f, LHZoneHint.TORSO, false);
-                addTorsoOrFlank(out, hp, 0.50f, lerp(0.75f, 1.25f, dmgT) * scale, 0.92f, 260f, 0f, 115f,
-                        LHWaveShape.IMPULSE, LHBusId.CRITICAL_IMPACT, LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS, H_DAMAGE_PRICKLY);
+                addTorsoOrFlank(out, hp, 0.50f, lerp(0.35f, 0.78f, dmgT) * scale, 0.90f, 240f, 0f, 105f,
+                        LHWaveShape.IMPULSE, LHBusId.CRITICAL_IMPACT, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS, H_DAMAGE_PRICKLY);
             }
             case SONIC_BOOM -> {
                 TcsProjection.HitPoint hp = hit != null ? hit : new TcsProjection.HitPoint(0f, 0.15f, 0.85f, LHZoneHint.TORSO, false);
@@ -381,11 +386,11 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.SUPPRESS_EMS)
                         .pos(hp.x() * 0.6f, 0.15f, hp.z() * 0.7f)
                         .spread(2.15f)
-                        .energy(1.80f * scale)
+                        .energy(1.40f * scale)
                         .sharpness(0.95f)
                         .freq(38f)
                         .glide(90f)
-                        .decayMs(420f)
+                        .decayMs(400f)
                         .wave(LHWaveShape.SQUARE)
                         .effectHash(H_DAMAGE_SONIC_BOOM)
                         .build());
@@ -397,11 +402,11 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.0f, 0.50f)
                         .spread(1.35f)
-                        .energy(lerp(0.68f, 1.20f, dmgT) * scale)
-                        .sharpness(0.40f)
+                        .energy(lerp(0.36f, 0.88f, dmgT) * scale)
+                        .sharpness(0.36f)
                         .freq(78f)
                         .glide(35f)
-                        .decayMs(210f)
+                        .decayMs(200f)
                         .wave(LHWaveShape.TRIANGLE)
                         .effectHash(H_DAMAGE_MAGIC)
                         .build());
@@ -413,26 +418,27 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.SUPPRESS_EMS)
                         .pos(0f, -0.55f, 0.95f)
                         .spread(0.75f)
-                        .energy(0.75f * scale)
-                        .sharpness(0.28f)
+                        .energy(0.42f * scale)
+                        .sharpness(0.24f)
                         .freq(45f)
-                        .decayMs(220f)
+                        .decayMs(210f)
                         .wave(LHWaveShape.SINE)
                         .effectHash(H_DAMAGE_STARVATION)
                         .build());
             }
             case GENERIC -> {
-                float energy = lerp(0.90f, 1.60f, dmgT) * scale;
-                float decay = lerp(135f, 195f, dmgT);
+                float energy = lerp(0.36f, 1.15f, dmgT) * scale;
+                float decay = lerp(125f, 185f, dmgT);
+                int flags = LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS | heavyFlag;
                 if (hit != null) {
                     addTorsoOrFlank(out, hit, 0.64f, energy, 0.80f, 125f, -35f, decay,
-                            LHWaveShape.SINE, LHBusId.CRITICAL_IMPACT, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS, H_DAMAGE_GENERIC);
+                            LHWaveShape.SINE, LHBusId.CRITICAL_IMPACT, flags, H_DAMAGE_GENERIC);
                     addHeadshotCollarboneCue(out, hit, energy, decay, H_DAMAGE_GENERIC);
                 } else {
                     out.add(LHEventPacket.builder()
                             .bus(LHBusId.CRITICAL_IMPACT)
                             .zone(LHZoneHint.TORSO)
-                            .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                            .flags(flags)
                             .pos(0f, 0.10f, 0.25f)
                             .spread(1.85f)
                             .energy(energy)
@@ -736,11 +742,11 @@ public final class HapticSynthesizer {
         return List.of(LHEventPacket.builder()
                 .bus(LHBusId.PLAYER_VITALS)
                 .zone(LHZoneHint.TORSO)
-                .flags(LHFlags.SUPPRESS_EMS)
+                .flags(LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH)
                 .pos(0f, -0.15f, 0.35f)
                 .spread(1.40f)
                 .energy(0.45f * scale)
-                .sharpness(0.38f)
+                .sharpness(0.22f)
                 .freq(160f)
                 .decayMs(155f)
                 .wave(LHWaveShape.NOISE)
@@ -755,11 +761,11 @@ public final class HapticSynthesizer {
         return List.of(LHEventPacket.builder()
                 .bus(LHBusId.PLAYER_VITALS)
                 .zone(LHZoneHint.TORSO)
-                .flags(LHFlags.SUPPRESS_EMS)
+                .flags(LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH)
                 .pos(0f, 0.30f, 0.20f)
                 .spread(1.45f)
                 .energy((0.25f + 0.35f * clamp(freezePct, 0f, 1f)) * scale)
-                .sharpness(0.32f)
+                .sharpness(0.22f)
                 .freq(245f)
                 .decayMs(140f)
                 .wave(LHWaveShape.TRIANGLE)
@@ -921,22 +927,22 @@ public final class HapticSynthesizer {
     }
 
     /**
-     * Ultra-minimal full-body underwater immersion pulse across all torso motors (front + back)
-     * calibrated right at the hardware activation floor so all motors gently whisper while submerged.
+     * Gentle localized underwater swimming pulse on front chest (spread strictly &lt; 1.0,
+     * energy 0.14..0.26 above BLE ERM threshold).
      */
     public static List<LHEventPacket> swimStroke(float speedNorm, float scale) {
-        float e = clamp(0.090f + 0.025f * clamp(speedNorm, 0.0f, 1.0f), 0.085f, 0.120f) * scale;
+        float e = clamp(0.14f + 0.12f * clamp(speedNorm, 0.0f, 1.0f), 0.14f, 0.26f) * scale;
         return List.of(LHEventPacket.builder()
                 .bus(LHBusId.ENVIRONMENT)
                 .zone(LHZoneHint.TORSO)
-                .flags(LHFlags.SUPPRESS_EMS)
-                .pos(0f, 0.0f, 0.0f)
-                .spread(2.40f)
+                .flags(LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH)
+                .pos(0f, 0.10f, 0.65f)
+                .spread(0.75f)
                 .energy(e)
-                .sharpness(0.05f)
-                .freq(45f)
+                .sharpness(0.20f)
+                .freq(52f)
                 .decayMs(240f)
-                .wave(LHWaveShape.SINE)
+                .wave(LHWaveShape.TRIANGLE)
                 .effectHash(H_SWIM_STROKE)
                 .build());
     }
@@ -983,7 +989,7 @@ public final class HapticSynthesizer {
         return List.of(LHEventPacket.builder()
                 .bus(LHBusId.ENVIRONMENT)
                 .zone(LHZoneHint.TORSO)
-                .flags(LHFlags.SUPPRESS_EMS)
+                .flags(LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH)
                 .pos(0f, 0.25f, 0.90f)
                 .spread(0.85f)
                 .energy((0.18f + 0.28f * speedNorm) * scale)
@@ -1018,19 +1024,19 @@ public final class HapticSynthesizer {
     }
 
     /**
-     * Optional ultra-gentle single raindrop tick on upper shoulders/chest.
+     * Optional gentle single raindrop tick on upper shoulders/chest.
      */
     public static List<LHEventPacket> rainDrop(float randomX, boolean front, float scale) {
         return List.of(LHEventPacket.builder()
                 .bus(LHBusId.ENVIRONMENT)
                 .zone(LHZoneHint.TORSO)
-                .flags(LHFlags.SUPPRESS_EMS)
+                .flags(LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH)
                 .pos(clamp(randomX, -0.75f, 0.75f), 0.72f, front ? 1.0f : -1.0f)
                 .spread(0.46f)
                 .energy(0.22f * scale)
-                .sharpness(0.45f)
+                .sharpness(0.30f)
                 .freq(220f)
-                .decayMs(55f)
+                .decayMs(75f)
                 .wave(LHWaveShape.IMPULSE)
                 .effectHash(H_RAIN_DROP)
                 .build());
@@ -1044,14 +1050,14 @@ public final class HapticSynthesizer {
                 LHEventPacket.builder()
                         .bus(LHBusId.CRITICAL_IMPACT)
                         .zone(LHZoneHint.TORSO)
-                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.PREFER_EMS)
+                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.15f, 0.20f)
                         .spread(2.25f)
-                        .energy(1.65f * scale)
+                        .energy(1.35f * scale)
                         .sharpness(0.88f)
                         .freq(85f)
                         .glide(175f)
-                        .decayMs(460f)
+                        .decayMs(440f)
                         .wave(LHWaveShape.SINE)
                         .effectHash(H_TOTEM_POP)
                         .build(),
@@ -1072,7 +1078,7 @@ public final class HapticSynthesizer {
                 .flags(LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.SUPPRESS_EMS)
                 .pos(0f, 0.0f, 0.0f)
                 .spread(2.35f)
-                .energy(1.70f * scale)
+                .energy(1.40f * scale)
                 .sharpness(0.65f)
                 .freq(44f)
                 .glide(-24f)
@@ -1107,13 +1113,21 @@ public final class HapticSynthesizer {
      */
     public static List<LHEventPacket> equipmentBreak(LHZoneHint zone, float scale) {
         return switch (zone) {
-            case HEAD -> List.of(LHEventPacket.builder()
-                    .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.HEAD)
-                    .flags(LHFlags.ACTIVE_BRAKING | LHFlags.HEADSHOT | LHFlags.SUPPRESS_EMS)
-                    .pos(0f, TcsProjection.HEAD_Y, 0.70f).spread(0.85f)
-                    .energy(1.10f * scale).sharpness(0.92f).freq(240f).glide(-90f).decayMs(135f)
-                    .wave(LHWaveShape.IMPULSE).effectHash(H_ARMOR_BREAK_HEAD)
-                    .build());
+            case HEAD -> List.of(
+                    LHEventPacket.builder()
+                            .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.HEAD)
+                            .flags(LHFlags.ACTIVE_BRAKING | LHFlags.HEADSHOT | LHFlags.SUPPRESS_EMS)
+                            .pos(0f, TcsProjection.HEAD_Y, 0.70f).spread(0.65f)
+                            .energy(1.05f * scale).sharpness(0.92f).freq(240f).glide(-90f).decayMs(135f)
+                            .wave(LHWaveShape.IMPULSE).effectHash(H_ARMOR_BREAK_HEAD)
+                            .build(),
+                    LHEventPacket.builder()
+                            .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.TORSO)
+                            .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                            .pos(0f, 0.78f, 0.90f).spread(0.55f)
+                            .energy(0.72f * scale).sharpness(0.75f).freq(125f).glide(-35f).decayMs(120f)
+                            .wave(LHWaveShape.TRIANGLE).effectHash(H_ARMOR_BREAK_HEAD)
+                            .build());
             case ARM_LEFT -> List.of(
                     armPulse(false, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS,
                             1.15f * scale, 0.92f, 220f, 120f, LHWaveShape.IMPULSE, H_TOOL_BREAK),
@@ -1124,18 +1138,26 @@ public final class HapticSynthesizer {
                             1.15f * scale, 0.92f, 220f, 120f, LHWaveShape.IMPULSE, H_TOOL_BREAK),
                     shoulderPulse(true, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
                             0.82f * scale, 0.72f, 150f, 130f, H_TOOL_BREAK));
-            case FEET -> List.of(LHEventPacket.builder()
-                    .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.FEET)
-                    .flags(LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS)
-                    .pos(0f, TcsProjection.FEET_Y, 0f).spread(1.25f)
-                    .energy(1.05f * scale).sharpness(0.88f).freq(180f).decayMs(140f)
-                    .wave(LHWaveShape.IMPULSE).effectHash(H_ARMOR_BREAK_FEET)
-                    .build());
+            case FEET -> List.of(
+                    LHEventPacket.builder()
+                            .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.FEET)
+                            .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                            .pos(0f, TcsProjection.FEET_Y, 0f).spread(1.25f)
+                            .energy(1.00f * scale).sharpness(0.88f).freq(180f).decayMs(140f)
+                            .wave(LHWaveShape.IMPULSE).effectHash(H_ARMOR_BREAK_FEET)
+                            .build(),
+                    LHEventPacket.builder()
+                            .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.TORSO)
+                            .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                            .pos(0f, -0.75f, 0.35f).spread(0.85f)
+                            .energy(0.68f * scale).sharpness(0.70f).freq(95f).decayMs(125f)
+                            .wave(LHWaveShape.TRIANGLE).effectHash(H_ARMOR_BREAK_FEET)
+                            .build());
             default -> List.of(LHEventPacket.builder()
                     .bus(LHBusId.CRITICAL_IMPACT).zone(LHZoneHint.TORSO)
-                    .flags(LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS)
-                    .pos(0f, 0.15f, 0.25f).spread(1.75f)
-                    .energy(1.20f * scale).sharpness(0.92f).freq(210f).glide(-100f).decayMs(155f)
+                    .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                    .pos(0f, 0.15f, 0.25f).spread(1.55f)
+                    .energy(1.15f * scale).sharpness(0.92f).freq(210f).glide(-100f).decayMs(155f)
                     .wave(LHWaveShape.IMPULSE).effectHash(H_ARMOR_BREAK_TORSO)
                     .build());
         };

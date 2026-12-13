@@ -2,6 +2,7 @@ package org.librehaptics.minecraft.protocol;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Strict 64-byte binary LibreHaptics event frame matching {@code LibreHaptics.Common.ABI.LH_EventPacket} (ABI v1.1).
@@ -51,6 +52,9 @@ public record LHEventPacket(
         int effectHash
 ) {
     public static final int PACKET_SIZE_BYTES = 64;
+    public static final byte CONTROL_OP_SET_ACTIVE_GAME = 1;
+    public static final byte CONTROL_OP_STOP_BY_HASH = 2;
+    public static final int MAX_GAME_ID_BYTES = 24;
 
     public LHEventPacket {
         busId = busId != null ? busId : LHBusId.CRITICAL_IMPACT;
@@ -118,6 +122,33 @@ public record LHEventPacket(
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    /**
+     * Creates a 64-byte ABI v1.1+ Control frame announcing the active game ID (up to 24 UTF-8 bytes at 0x28..0x3F).
+     */
+    public static byte[] createSetActiveGameControlBytes(String gameId) {
+        byte[] bytes = new byte[PACKET_SIZE_BYTES];
+        bytes[0x0D] = LHPayloadType.CONTROL.code;
+        bytes[0x24] = CONTROL_OP_SET_ACTIVE_GAME;
+        if (gameId != null && !gameId.isBlank()) {
+            byte[] utf8 = gameId.trim().getBytes(StandardCharsets.UTF_8);
+            int len = Math.min(utf8.length, MAX_GAME_ID_BYTES);
+            System.arraycopy(utf8, 0, bytes, 0x28, len);
+        }
+        return bytes;
+    }
+
+    /**
+     * Creates a 64-byte ABI v1.1+ Control frame stopping active sustained voices by 32-bit FNV-1a {@code effectHash}.
+     */
+    public static byte[] createStopByHashControlBytes(int effectHash) {
+        byte[] bytes = new byte[PACKET_SIZE_BYTES];
+        ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        buf.put(0x0D, LHPayloadType.CONTROL.code);
+        buf.put(0x24, CONTROL_OP_STOP_BY_HASH);
+        buf.putInt(0x3C, effectHash);
+        return bytes;
     }
 
     private static float sanitizeFinite(float value, float fallback) {

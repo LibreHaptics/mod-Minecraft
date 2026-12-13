@@ -48,6 +48,7 @@ import org.librehaptics.minecraft.vr.VivecraftBridge;
 
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.LongSupplier;
 
 /**
  * Core stateful haptic controller running strictly on the Minecraft client thread (zero background threads).
@@ -68,8 +69,11 @@ public final class PlayerHapticsController {
     /*private static final byte EVENT_TOTEM = EntityEvent.TALISMAN_ACTIVATE;
     *///?}
 
+    private static final long UNSET_MS = -1_000_000L;
+
     private final LHUdpClient client;
     private final VivecraftBridge vrBridge;
+    private final LongSupplier clockMs;
     private volatile LibreHapticsConfig config;
 
     private VRContextSnapshot latestVr = VRContextSnapshot.fallback(0f, false);
@@ -82,9 +86,10 @@ public final class PlayerHapticsController {
     private float lastHurtDir = Float.NaN;
     private DamageSource pendingDamageSource = null;
     private Vec3 pendingDamageSourcePos = null;
-    private long pendingDamageTimestampMs = 0L;
+    private long pendingDamageTimestampMs = UNSET_MS;
     private boolean pendingDamageEmitted = true;
-    private long lastDamageEmitMs = 0L;
+    private long lastDamageEmitMs = UNSET_MS;
+    private long lastTotemPopMs = UNSET_MS;
 
     // Crossbow / Bow state
     private boolean wasVrBowDrawing = false;
@@ -107,36 +112,73 @@ public final class PlayerHapticsController {
     private ResourceKey<Level> lastDimension = null;
 
     // Rate-limiters (monotonic ms timestamps)
-    private long lastMiningTickMs = 0L;
-    private long lastFirePulseMs = 0L;
-    private long lastFreezePulseMs = 0L;
-    private long lastLowAirPulseMs = 0L;
-    private long lastWaterSplashMs = 0L;
-    private long lastSwimPulseMs = 0L;
-    private long lastRowPulseMs = 0L;
-    private long lastElytraPulseMs = 0L;
-    private long lastConsumeTickMs = 0L;
-    private long lastHungerPulseMs = 0L;
-    private long lastRainDropMs = 0L;
-    private long lastShieldBlockMs = 0L;
+    private long lastMiningTickMs = UNSET_MS;
+    private long lastFirePulseMs = UNSET_MS;
+    private long lastFreezePulseMs = UNSET_MS;
+    private long lastLowAirPulseMs = UNSET_MS;
+    private long lastWaterSplashMs = UNSET_MS;
+    private long lastSwimPulseMs = UNSET_MS;
+    private long lastRowPulseMs = UNSET_MS;
+    private long lastElytraPulseMs = UNSET_MS;
+    private long lastConsumeTickMs = UNSET_MS;
+    private long lastHungerPulseMs = UNSET_MS;
+    private long lastRainDropMs = UNSET_MS;
+    private long lastShieldBlockMs = UNSET_MS;
+
+    // Wave 6 active sustained loop flags
+    private boolean activeFire = false;
+    private boolean activeFreeze = false;
+    private boolean activeSwim = false;
+    private boolean activeElytra = false;
+    private boolean activeRain = false;
 
     // Lub-dub cardiac cycle (zero threads, pure tick clock!)
     private long nextHeartbeatMs = 0L;
     private long pendingDubMs = 0L;
+    private boolean heartbeatInitialized = false;
+    private boolean pendingDubActive = false;
     private float pendingDubHealthRatio = 0.25f;
 
+    private static LongSupplier createDefaultClockMs() {
+        final long epochNs = System.nanoTime();
+        return () -> (System.nanoTime() - epochNs) / 1_000_000L;
+    }
+
     public PlayerHapticsController(LHUdpClient client, VivecraftBridge vrBridge, LibreHapticsConfig config) {
+        this(client, vrBridge, config, createDefaultClockMs());
+    }
+
+    public PlayerHapticsController(LHUdpClient client, VivecraftBridge vrBridge, LibreHapticsConfig config, LongSupplier clockMs) {
         this.client = client;
         this.vrBridge = vrBridge;
         this.config = config;
+        this.clockMs = clockMs != null ? clockMs : createDefaultClockMs();
     }
 
     public void updateConfig(LibreHapticsConfig newConfig) {
+        boolean wasEnabled = client.isEnabled();
         this.config = newConfig;
-        client.configureEndpoint(newConfig.resolveEffectiveHost(), newConfig.resolveEffectivePort());
         client.setGlobalIntensityScale(newConfig.globalIntensity);
-        client.setEnabled(newConfig.enabled);
         client.setDebugLogging(newConfig.debugLog);
+        if (!newConfig.enabled) {
+            stopAllSustained();
+            client.setEnabled(false);
+            client.configureEndpoint(newConfig.resolveEffectiveHost(), newConfig.resolveEffectivePort());
+        } else {
+            client.setEnabled(true);
+            String currentGameId = client.getActiveGameId();
+            boolean hadGameId = currentGameId != null && !currentGameId.isBlank();
+            client.configureEndpoint(newConfig.resolveEffectiveHost(), newConfig.resolveEffectivePort());
+            if (!wasEnabled && !hadGameId) {
+                client.sendSetActiveGame(HapticSynthesizer.GAME_ID);
+            }
+        }
+    }
+
+    public void onWorldJoin() {
+        if (config != null && config.enabled) {
+            client.sendSetActiveGame(HapticSynthesizer.GAME_ID);
+        }
     }
 
     public LibreHapticsConfig getConfig() {
@@ -155,7 +197,31 @@ public final class PlayerHapticsController {
         return vrBridge.isAvailable();
     }
 
+    public void stopAllSustained() {
+        if (activeFire) {
+            client.sendStopByHash(HapticSynthesizer.H_BURNING_PULSE);
+            activeFire = false;
+        }
+        if (activeFreeze) {
+            client.sendStopByHash(HapticSynthesizer.H_FREEZING_PULSE);
+            activeFreeze = false;
+        }
+        if (activeSwim) {
+            client.sendStopByHash(HapticSynthesizer.H_SWIM_STROKE);
+            activeSwim = false;
+        }
+        if (activeElytra) {
+            client.sendStopByHash(HapticSynthesizer.H_ELYTRA_WIND);
+            activeElytra = false;
+        }
+        if (activeRain) {
+            client.sendStopByHash(HapticSynthesizer.H_RAIN_DROP);
+            activeRain = false;
+        }
+    }
+
     public void resetSession() {
+        stopAllSustained();
         lastHealth = -1.0f;
         lastAbsorption = 0.0f;
         prevHurtTime = 0;
@@ -163,9 +229,22 @@ public final class PlayerHapticsController {
         lastHurtDir = Float.NaN;
         pendingDamageSource = null;
         pendingDamageSourcePos = null;
-        pendingDamageTimestampMs = 0L;
+        pendingDamageTimestampMs = UNSET_MS;
         pendingDamageEmitted = true;
-        lastDamageEmitMs = 0L;
+        lastDamageEmitMs = UNSET_MS;
+        lastTotemPopMs = UNSET_MS;
+        lastMiningTickMs = UNSET_MS;
+        lastFirePulseMs = UNSET_MS;
+        lastFreezePulseMs = UNSET_MS;
+        lastLowAirPulseMs = UNSET_MS;
+        lastWaterSplashMs = UNSET_MS;
+        lastSwimPulseMs = UNSET_MS;
+        lastRowPulseMs = UNSET_MS;
+        lastElytraPulseMs = UNSET_MS;
+        lastConsumeTickMs = UNSET_MS;
+        lastHungerPulseMs = UNSET_MS;
+        lastRainDropMs = UNSET_MS;
+        lastShieldBlockMs = UNSET_MS;
         wasVrBowDrawing = false;
         lastVrBowDrawPct = 0.0f;
         lastBowStep = 0;
@@ -184,6 +263,8 @@ public final class PlayerHapticsController {
         lastDimension = null;
         nextHeartbeatMs = 0L;
         pendingDubMs = 0L;
+        heartbeatInitialized = false;
+        pendingDubActive = false;
     }
 
     /**
@@ -191,18 +272,19 @@ public final class PlayerHapticsController {
      */
     public void onClientTick(Minecraft mc) {
         if (mc == null || !config.enabled) {
+            stopAllSustained();
             return;
         }
         LocalPlayer player = mc.player;
         ClientLevel level = mc.level;
         if (player == null || level == null) {
-            if (lastHealth >= 0f) {
+            if (lastHealth >= 0f || activeFire || activeFreeze || activeSwim || activeElytra || activeRain) {
                 resetSession();
             }
             return;
         }
 
-        long now = System.currentTimeMillis();
+        long now = clockMs.getAsLong();
         boolean mainArmIsLeft = player.getMainArm() == HumanoidArm.LEFT;
         latestVr = vrBridge.poll(player.getYRot(), mainArmIsLeft);
 
@@ -235,6 +317,9 @@ public final class PlayerHapticsController {
         boolean isDead = player.isDeadOrDying() || player.getHealth() <= 0.0f;
         if (isDead && !wasDead) {
             wasDead = true;
+            stopAllSustained();
+            heartbeatInitialized = false;
+            pendingDubActive = false;
             if (config.combatDamage) {
                 emit(HapticSynthesizer.playerDeath(config.damageIntensity));
             }
@@ -275,8 +360,8 @@ public final class PlayerHapticsController {
         prevHurtTime = curHurtTime;
 
         // Pending dub beat of heartbeat
-        if (pendingDubMs > 0L && now >= pendingDubMs) {
-            pendingDubMs = 0L;
+        if (pendingDubActive && now >= pendingDubMs) {
+            pendingDubActive = false;
             if (config.vitalsAndHeartbeat && !isDead) {
                 emit(HapticSynthesizer.heartbeatBeat(false, pendingDubHealthRatio, config.vitalsIntensity));
             }
@@ -314,9 +399,20 @@ public final class PlayerHapticsController {
         if (!config.enabled || !config.combatDamage || player == null) {
             return;
         }
-        this.pendingDamageSource = source;
-        this.pendingDamageSourcePos = sourcePos;
-        this.pendingDamageTimestampMs = System.currentTimeMillis();
+        long now = clockMs.getAsLong();
+        if (now - lastDamageEmitMs < 65L) {
+            return;
+        }
+        // ClientPacketListenerMixin and LivingEntityMixin both observe handleDamageEvent; preserve richer sourcePos
+        boolean preserveExistingPos = !pendingDamageEmitted
+                && (now - pendingDamageTimestampMs) < 50L
+                && pendingDamageSourcePos != null
+                && sourcePos == null;
+        this.pendingDamageSource = source != null ? source : this.pendingDamageSource;
+        if (!preserveExistingPos) {
+            this.pendingDamageSourcePos = sourcePos;
+        }
+        this.pendingDamageTimestampMs = now;
         this.pendingDamageEmitted = false;
     }
 
@@ -327,7 +423,7 @@ public final class PlayerHapticsController {
         if (!config.enabled || !config.combatDamage || player == null) {
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = clockMs.getAsLong();
         float currentHp = player.getHealth();
         float delta = Math.max(lastHealth - newHealth, currentHp - newHealth);
         if (delta > 0.01f) {
@@ -374,7 +470,7 @@ public final class PlayerHapticsController {
         if (!config.enabled || !config.weaponsAndTools || player == null) {
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = clockMs.getAsLong();
         if (now - lastShieldBlockMs < 80L) {
             return;
         }
@@ -393,6 +489,11 @@ public final class PlayerHapticsController {
         }
         if (eventId == EVENT_TOTEM) {
             if (config.combatDamage) {
+                long now = clockMs.getAsLong();
+                if (now - lastTotemPopMs < 250L) {
+                    return;
+                }
+                lastTotemPopMs = now;
                 emit(HapticSynthesizer.totemPop(config.damageIntensity));
             }
             return;
@@ -445,7 +546,7 @@ public final class PlayerHapticsController {
         if (!config.enabled || !config.weaponsAndTools || player == null || level == null || pos == null) {
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = clockMs.getAsLong();
         if (now - lastMiningTickMs < 130L) {
             return;
         }
@@ -652,6 +753,8 @@ public final class PlayerHapticsController {
         }
         float hp = player.getHealth();
         if (hp <= 0.0f || hp > config.lowHealthHeartbeatThreshold) {
+            heartbeatInitialized = false;
+            pendingDubActive = false;
             nextHeartbeatMs = 0L;
             return;
         }
@@ -662,11 +765,13 @@ public final class PlayerHapticsController {
         long cycleMs = (long) (60000.0f / bpm);
         long dubOffsetMs = (long) (cycleMs * 0.24f);
 
-        if (nextHeartbeatMs == 0L || now >= nextHeartbeatMs) {
+        if (!heartbeatInitialized || now >= nextHeartbeatMs) {
             emit(HapticSynthesizer.heartbeatBeat(true, ratio, config.vitalsIntensity));
             pendingDubMs = now + dubOffsetMs;
+            pendingDubActive = true;
             pendingDubHealthRatio = ratio;
             nextHeartbeatMs = now + cycleMs;
+            heartbeatInitialized = true;
         }
     }
 
@@ -738,6 +843,14 @@ public final class PlayerHapticsController {
 
     private void tickLocomotionAndVr(LocalPlayer player, ClientLevel level, long now) {
         if (!config.vrLocomotionAndBody) {
+            if (activeSwim) {
+                client.sendStopByHash(HapticSynthesizer.H_SWIM_STROKE);
+                activeSwim = false;
+            }
+            if (activeElytra) {
+                client.sendStopByHash(HapticSynthesizer.H_ELYTRA_WIND);
+                activeElytra = false;
+            }
             return;
         }
 
@@ -801,16 +914,29 @@ public final class PlayerHapticsController {
                 lastSwimPulseMs = now;
                 float speed = (float) vel.length();
                 emit(HapticSynthesizer.swimStroke(Math.min(1.0f, speed * 3.0f), config.locomotionIntensity));
+                activeSwim = true;
             }
+        } else if (activeSwim) {
+            client.sendStopByHash(HapticSynthesizer.H_SWIM_STROKE);
+            activeSwim = false;
         }
 
         // 6. Elytra glide wind buffeting
-        if (player.isFallFlying() && now - lastElytraPulseMs >= 160L) {
+        if (player.isFallFlying()) {
             float speed = (float) player.getDeltaMovement().length();
             if (speed > 0.55f) {
-                lastElytraPulseMs = now;
-                emit(HapticSynthesizer.elytraWind(speed, config.locomotionIntensity));
+                if (now - lastElytraPulseMs >= 160L) {
+                    lastElytraPulseMs = now;
+                    emit(HapticSynthesizer.elytraWind(speed, config.locomotionIntensity));
+                    activeElytra = true;
+                }
+            } else if (activeElytra) {
+                client.sendStopByHash(HapticSynthesizer.H_ELYTRA_WIND);
+                activeElytra = false;
             }
+        } else if (activeElytra) {
+            client.sendStopByHash(HapticSynthesizer.H_ELYTRA_WIND);
+            activeElytra = false;
         }
 
         // 7. Soft non-damaging landing thud
@@ -842,16 +968,28 @@ public final class PlayerHapticsController {
         }
 
         // On fire continuous crackle
-        if (config.environmentalHazards && player.isOnFire() && now - lastFirePulseMs >= 480L) {
-            lastFirePulseMs = now;
-            emit(HapticSynthesizer.burningPulse(config.environmentIntensity));
+        if (config.environmentalHazards && player.isOnFire()) {
+            if (now - lastFirePulseMs >= 480L) {
+                lastFirePulseMs = now;
+                emit(HapticSynthesizer.burningPulse(config.environmentIntensity));
+                activeFire = true;
+            }
+        } else if (activeFire) {
+            client.sendStopByHash(HapticSynthesizer.H_BURNING_PULSE);
+            activeFire = false;
         }
 
         // Freezing shiver in powder snow
         float frozen = player.getPercentFrozen();
-        if (config.environmentalHazards && frozen > 0.20f && now - lastFreezePulseMs >= 550L) {
-            lastFreezePulseMs = now;
-            emit(HapticSynthesizer.freezingPulse(frozen, config.environmentIntensity));
+        if (config.environmentalHazards && frozen > 0.20f) {
+            if (now - lastFreezePulseMs >= 550L) {
+                lastFreezePulseMs = now;
+                emit(HapticSynthesizer.freezingPulse(frozen, config.environmentIntensity));
+                activeFreeze = true;
+            }
+        } else if (activeFreeze) {
+            client.sendStopByHash(HapticSynthesizer.H_FREEZING_PULSE);
+            activeFreeze = false;
         }
 
         // Low oxygen underwater warning (gentle & non-fatiguing)
@@ -870,16 +1008,25 @@ public final class PlayerHapticsController {
         }
 
         // Optional ultra-light raindrop pulses
-        if (config.rainDrops && config.environmentalHazards && level.isRaining() && now - lastRainDropMs >= 320L) {
-            BlockPos headPos = BlockPos.containing(player.getX(), player.getBoundingBox().maxY, player.getZ());
-            if (level.isRainingAt(headPos)) {
-                lastRainDropMs = now;
-                ThreadLocalRandom rng = ThreadLocalRandom.current();
-                if (rng.nextFloat() < 0.45f) {
-                    float rx = (rng.nextFloat() * 1.5f) - 0.75f;
-                    emit(HapticSynthesizer.rainDrop(rx, rng.nextBoolean(), config.environmentIntensity));
+        if (config.rainDrops && config.environmentalHazards && level.isRaining()) {
+            if (now - lastRainDropMs >= 320L) {
+                BlockPos headPos = BlockPos.containing(player.getX(), player.getBoundingBox().maxY, player.getZ());
+                if (level.isRainingAt(headPos)) {
+                    lastRainDropMs = now;
+                    ThreadLocalRandom rng = ThreadLocalRandom.current();
+                    if (rng.nextFloat() < 0.45f) {
+                        float rx = (rng.nextFloat() * 1.5f) - 0.75f;
+                        emit(HapticSynthesizer.rainDrop(rx, rng.nextBoolean(), config.environmentIntensity));
+                        activeRain = true;
+                    }
+                } else if (activeRain) {
+                    client.sendStopByHash(HapticSynthesizer.H_RAIN_DROP);
+                    activeRain = false;
                 }
             }
+        } else if (activeRain) {
+            client.sendStopByHash(HapticSynthesizer.H_RAIN_DROP);
+            activeRain = false;
         }
     }
 

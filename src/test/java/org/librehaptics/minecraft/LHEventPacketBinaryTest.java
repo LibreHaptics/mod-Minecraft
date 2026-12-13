@@ -2,9 +2,13 @@ package org.librehaptics.minecraft;
 
 import org.junit.jupiter.api.Test;
 import org.librehaptics.minecraft.config.LibreHapticsConfig;
+import org.librehaptics.minecraft.haptics.HapticSynthesizer;
+import org.librehaptics.minecraft.haptics.PlayerHapticsController;
 import org.librehaptics.minecraft.protocol.*;
 import org.librehaptics.minecraft.vr.VRContextSnapshot;
 import org.librehaptics.minecraft.vr.VivecraftBridge;
+
+import java.lang.reflect.Field;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -198,5 +202,103 @@ class LHEventPacketBinaryTest {
         assertFalse(snap.vrActive());
         assertEquals((float) Math.toRadians(90.0), snap.bodyYawRad(), 1e-5f);
         assertTrue(snap.isMainHandRight());
+    }
+
+    @Test
+    void wave6ControlPacketsEncodeStrictlyAndReannounceOnEndpointChange() throws Exception {
+        assertEquals((byte) 3, LHPayloadType.CONTROL.code);
+        assertEquals(0x0040, LHFlags.REPLACE_BY_HASH);
+        assertEquals(0x0080, LHFlags.STOP_BY_HASH);
+        assertEquals(0x0100, LHFlags.SUSTAINED);
+        assertEquals(0x0200, LHFlags.SUPPRESS_VIBRO);
+
+        byte[] setGameRaw = LHEventPacket.createSetActiveGameControlBytes("mod-Minecraft");
+        assertEquals(64, setGameRaw.length);
+        assertEquals((byte) 3, setGameRaw[0x0D]);
+        assertEquals((byte) 1, setGameRaw[0x24]);
+        assertEquals("mod-Minecraft", new String(setGameRaw, 0x28, 13, java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals((byte) 0, setGameRaw[0x28 + 13]);
+
+        int hash = LHEffectHash.fnv1a32("ElytraWind");
+        byte[] stopRaw = LHEventPacket.createStopByHashControlBytes(hash);
+        assertEquals(64, stopRaw.length);
+        ByteBuffer stopBuf = ByteBuffer.wrap(stopRaw).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals((byte) 3, stopBuf.get(0x0D));
+        assertEquals((byte) 2, stopBuf.get(0x24));
+        assertEquals(hash, stopBuf.getInt(0x3C));
+
+        try (DatagramSocket receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+             LHUdpClient client = new LHUdpClient("127.0.0.1", receiver.getLocalPort(), null)) {
+            receiver.setSoTimeout(2000);
+            // Control packets must still transmit when globalIntensityScale == 0.0f
+            client.setGlobalIntensityScale(0.0f);
+            assertTrue(client.sendSetActiveGame("mod-Minecraft"));
+            assertTrue(client.sendStopByHash(hash));
+
+            byte[] buf = new byte[128];
+            DatagramPacket rx1 = new DatagramPacket(buf, buf.length);
+            receiver.receive(rx1);
+            assertEquals(64, rx1.getLength());
+            assertEquals((byte) 3, buf[0x0D]);
+            assertEquals((byte) 1, buf[0x24]);
+
+            DatagramPacket rx2 = new DatagramPacket(buf, buf.length);
+            receiver.receive(rx2);
+            assertEquals(64, rx2.getLength());
+            assertEquals((byte) 3, buf[0x0D]);
+            assertEquals((byte) 2, buf[0x24]);
+
+            // Endpoint reconfiguration re-announces cached activeGameId
+            client.configureEndpoint("127.0.0.1", receiver.getLocalPort());
+            DatagramPacket rx3 = new DatagramPacket(buf, buf.length);
+            receiver.receive(rx3);
+            assertEquals(64, rx3.getLength());
+            assertEquals((byte) 1, buf[0x24]);
+        }
+    }
+
+    @Test
+    void updateConfigDisablesAfterStoppingSustainedAndReannouncesSetActiveGameOnReenable() throws Exception {
+        try (DatagramSocket receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+             LHUdpClient client = new LHUdpClient("127.0.0.1", receiver.getLocalPort(), null)) {
+            receiver.setSoTimeout(2000);
+
+            LibreHapticsConfig cfg = new LibreHapticsConfig();
+            cfg.host = "127.0.0.1";
+            cfg.port = receiver.getLocalPort();
+            cfg.enabled = true;
+
+            PlayerHapticsController controller = new PlayerHapticsController(client, new VivecraftBridge(null), cfg);
+            // Mark an active sustained loop as active (simulating player standing in fire)
+            Field activeFireField = PlayerHapticsController.class.getDeclaredField("activeFire");
+            activeFireField.setAccessible(true);
+            activeFireField.setBoolean(controller, true);
+
+            // 1. Disabling via in-place config mutation (like /lh toggle) must transmit StopByHash BEFORE setting client disabled
+            cfg.enabled = false;
+            controller.updateConfig(cfg);
+
+            byte[] buf = new byte[128];
+            DatagramPacket rxStop = new DatagramPacket(buf, buf.length);
+            receiver.receive(rxStop);
+            assertEquals(64, rxStop.getLength());
+            ByteBuffer stopBb = ByteBuffer.wrap(buf, 0, 64).order(ByteOrder.LITTLE_ENDIAN);
+            assertEquals((byte) 3, stopBb.get(0x0D));
+            assertEquals((byte) 2, stopBb.get(0x24)); // ControlOp.StopByHash
+            assertEquals(HapticSynthesizer.H_BURNING_PULSE, stopBb.getInt(0x3C));
+            assertFalse(activeFireField.getBoolean(controller));
+
+            // 2. Re-enabling via in-place config mutation must enable client first and announce SetActiveGame("mod-Minecraft")
+            cfg.enabled = true;
+            controller.updateConfig(cfg);
+
+            DatagramPacket rxGame = new DatagramPacket(buf, buf.length);
+            receiver.receive(rxGame);
+            assertEquals(64, rxGame.getLength());
+            assertEquals((byte) 3, buf[0x0D]);
+            assertEquals((byte) 1, buf[0x24]); // ControlOp.SetActiveGame
+            assertEquals(HapticSynthesizer.GAME_ID,
+                    new String(buf, 0x28, HapticSynthesizer.GAME_ID.length(), java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
 }

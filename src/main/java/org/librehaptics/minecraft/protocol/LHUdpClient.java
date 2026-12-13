@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 public final class LHUdpClient implements AutoCloseable {
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 19800;
-    private static final int MAX_BATCH_PACKETS = 16;
+    private static final int MAX_BATCH_PACKETS = 8;
 
     private final Object sendLock = new Object();
     private final byte[] txBytes = new byte[LHEventPacket.PACKET_SIZE_BYTES * MAX_BATCH_PACKETS];
@@ -34,6 +34,7 @@ public final class LHUdpClient implements AutoCloseable {
 
     private volatile String host;
     private volatile int port;
+    private volatile String activeGameId;
     private volatile float globalIntensityScale = 1.0f;
     private volatile boolean enabled = true;
     private volatile boolean debugLogging = false;
@@ -51,11 +52,16 @@ public final class LHUdpClient implements AutoCloseable {
     }
 
     public void configureEndpoint(String newHost, int newPort) {
+        String currentGameId;
         synchronized (sendLock) {
             this.host = (newHost == null || newHost.isBlank()) ? DEFAULT_HOST : newHost.trim();
             this.port = (newPort > 0 && newPort <= 65535) ? newPort : DEFAULT_PORT;
             this.targetAddress = null;
             ensureSocketLocked();
+            currentGameId = this.activeGameId;
+        }
+        if (currentGameId != null && !currentGameId.isBlank()) {
+            sendSetActiveGame(currentGameId);
         }
     }
 
@@ -65,6 +71,10 @@ public final class LHUdpClient implements AutoCloseable {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public boolean isEnabled() {
+        return enabled;
     }
 
     public void setDebugLogging(boolean debugLogging) {
@@ -79,12 +89,64 @@ public final class LHUdpClient implements AutoCloseable {
         return port;
     }
 
+    public String getActiveGameId() {
+        return activeGameId;
+    }
+
     public long getSentPacketCount() {
         return sentPacketCount.get();
     }
 
     public long getErrorCount() {
         return errorCount.get();
+    }
+
+    /**
+     * Announces the active game identifier via ABI v1.1+ Control.SetActiveGame (gated only by {@code enabled}).
+     */
+    public boolean sendSetActiveGame(String gameId) {
+        if (gameId == null || gameId.isBlank()) {
+            return false;
+        }
+        String trimmed = gameId.trim();
+        this.activeGameId = trimmed;
+        if (!enabled) {
+            return false;
+        }
+        return sendControlBytes(LHEventPacket.createSetActiveGameControlBytes(trimmed), "SetActiveGame:" + trimmed);
+    }
+
+    /**
+     * Stops active sustained voices matching {@code effectHash} via ABI v1.1+ Control.StopByHash.
+     * Allowed regardless of {@code enabled} so lingering voices are always cleared on disable/shutdown.
+     */
+    public boolean sendStopByHash(int effectHash) {
+        if (effectHash == 0) {
+            return false;
+        }
+        return sendControlBytes(LHEventPacket.createStopByHashControlBytes(effectHash),
+                "StopByHash:" + LHEffectHash.toHex(effectHash));
+    }
+
+    private boolean sendControlBytes(byte[] controlFrame, String label) {
+        synchronized (sendLock) {
+            if (!ensureSocketLocked()) {
+                return false;
+            }
+            try {
+                System.arraycopy(controlFrame, 0, txBytes, 0, LHEventPacket.PACKET_SIZE_BYTES);
+                txDatagram.setData(txBytes, 0, LHEventPacket.PACKET_SIZE_BYTES);
+                socket.send(txDatagram);
+                sentPacketCount.incrementAndGet();
+                if (debugLogging) {
+                    debugLogger.accept("TX CTRL " + label);
+                }
+                return true;
+            } catch (Exception ex) {
+                errorCount.incrementAndGet();
+                return false;
+            }
+        }
     }
 
     public void send(LHEventPacket packet) {
