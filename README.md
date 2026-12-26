@@ -116,6 +116,16 @@ Requires **JDK 21**:
 
 ---
 
+## EMS Safety Notice
+
+Some combat and weapon effects include EMS modality hints (`LH_FLAG_PREFER_EMS`) for compatible suits (such as OWO). Do not use EMS hardware if you have a pacemaker, implanted medical device, heart condition, or epilepsy, or if you are pregnant. You can disable EMS at any time in LibreHaptics Player Lite settings.
+
+## Disclaimer
+
+This is an unofficial community mod and is not affiliated with, endorsed by, or sponsored by Mojang Studios or Microsoft. All trademarks belong to their respective owners.
+
+---
+
 ## License
 
 [MIT](LICENSE) © 2026 LibreHaptics

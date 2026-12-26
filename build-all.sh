@@ -11,7 +11,6 @@ resolve_java_home() {
     return 0
   fi
   for candidate in \
-    "/home/Paul/Android/Jdk21" \
     /usr/lib/jvm/java-21-* \
     /usr/lib/jvm/temurin-21-* \
     /usr/lib/jvm/jdk-21*; do

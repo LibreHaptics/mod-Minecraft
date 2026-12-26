@@ -1,22 +1,24 @@
 package org.librehaptics.minecraft.protocol;
 
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.DatagramChannel;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * Lightweight, zero-thread, zero-hot-path-allocation UDP sender for 64-byte {@link LHEventPacket}
+ * Lightweight, zero-hot-path-allocation non-blocking UDP sender for 64-byte {@link LHEventPacket}
  * frames targeting LibreHaptics Player Lite / Core ({@code UdpEventReceiver}, default {@code 127.0.0.1:19800}).
  *
- * <p>Per LH defensive modding rules, this client creates zero background threads, reuses a single
- * pre-allocated TX buffer and {@link DatagramPacket}, and silently isolates network errors so
- * Minecraft / QuestCraft gameplay is never interrupted when Player is closed or restarting.
+ * <p>Per LH defensive modding rules, this client uses a non-blocking {@link DatagramChannel},
+ * reuses a single pre-allocated direct-index {@link ByteBuffer}, resolves numeric IPv4/loopback
+ * literals without DNS calls, resolves non-literal hostnames asynchronously off the client thread,
+ * and silently isolates network errors so Minecraft / QuestCraft gameplay never stalls.
  */
 public final class LHUdpClient implements AutoCloseable {
     public static final String DEFAULT_HOST = "127.0.0.1";
@@ -26,8 +28,8 @@ public final class LHUdpClient implements AutoCloseable {
     private final Object sendLock = new Object();
     private final byte[] txBytes = new byte[LHEventPacket.PACKET_SIZE_BYTES * MAX_BATCH_PACKETS];
     private final ByteBuffer txBuffer = ByteBuffer.wrap(txBytes).order(ByteOrder.LITTLE_ENDIAN);
-    private final DatagramPacket txDatagram = new DatagramPacket(txBytes, txBytes.length);
     private final AtomicInteger sequenceCounter = new AtomicInteger(0);
+    private final AtomicLong endpointGeneration = new AtomicLong(0);
     private final AtomicLong sentPacketCount = new AtomicLong(0);
     private final AtomicLong errorCount = new AtomicLong(0);
     private final Consumer<String> debugLogger;
@@ -39,8 +41,8 @@ public final class LHUdpClient implements AutoCloseable {
     private volatile boolean enabled = true;
     private volatile boolean debugLogging = false;
 
-    private DatagramSocket socket;
-    private InetAddress targetAddress;
+    private DatagramChannel channel;
+    private InetSocketAddress targetAddress;
 
     public LHUdpClient(String host, int port, Consumer<String> debugLogger) {
         this.debugLogger = debugLogger != null ? debugLogger : msg -> {};
@@ -53,16 +55,100 @@ public final class LHUdpClient implements AutoCloseable {
 
     public void configureEndpoint(String newHost, int newPort) {
         String currentGameId;
+        String resolvedHost;
+        int resolvedPort;
+        long gen;
+        boolean needsAsyncResolve = false;
+
         synchronized (sendLock) {
-            this.host = (newHost == null || newHost.isBlank()) ? DEFAULT_HOST : newHost.trim();
-            this.port = (newPort > 0 && newPort <= 65535) ? newPort : DEFAULT_PORT;
-            this.targetAddress = null;
-            ensureSocketLocked();
+            resolvedHost = (newHost == null || newHost.isBlank()) ? DEFAULT_HOST : newHost.trim();
+            resolvedPort = (newPort > 0 && newPort <= 65535) ? newPort : DEFAULT_PORT;
+            this.host = resolvedHost;
+            this.port = resolvedPort;
+            gen = endpointGeneration.incrementAndGet();
+
+            InetAddress literal = tryParseLiteralOrLoopback(resolvedHost);
+            if (literal != null) {
+                this.targetAddress = new InetSocketAddress(literal, resolvedPort);
+            } else {
+                this.targetAddress = null;
+                needsAsyncResolve = true;
+            }
+            ensureChannelLocked();
             currentGameId = this.activeGameId;
         }
+
+        if (needsAsyncResolve) {
+            final String pendingHost = resolvedHost;
+            final int pendingPort = resolvedPort;
+            final long pendingGen = gen;
+            CompletableFuture.runAsync(() -> resolveHostnameAsync(pendingHost, pendingPort, pendingGen));
+            return;
+        }
+
         if (currentGameId != null && !currentGameId.isBlank()) {
             sendSetActiveGame(currentGameId);
         }
+    }
+
+    private void resolveHostnameAsync(String targetHost, int targetPort, long expectedGen) {
+        try {
+            InetAddress addr = InetAddress.getByName(targetHost);
+            String gameToAnnounce = null;
+            synchronized (sendLock) {
+                if (endpointGeneration.get() != expectedGen) {
+                    return;
+                }
+                this.targetAddress = new InetSocketAddress(addr, targetPort);
+                gameToAnnounce = this.activeGameId;
+            }
+            if (gameToAnnounce != null && !gameToAnnounce.isBlank()) {
+                sendSetActiveGame(gameToAnnounce);
+            }
+        } catch (Exception ex) {
+            errorCount.incrementAndGet();
+            if (debugLogging) {
+                debugLogger.accept("Async DNS resolve failed for " + targetHost + ": " + ex.getMessage());
+            }
+        }
+    }
+
+    private static InetAddress tryParseLiteralOrLoopback(String rawHost) {
+        if ("localhost".equalsIgnoreCase(rawHost) || "127.0.0.1".equals(rawHost)) {
+            try {
+                return InetAddress.getByAddress(rawHost, new byte[] { 127, 0, 0, 1 });
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        String[] parts = rawHost.split("\\.", -1);
+        if (parts.length == 4) {
+            byte[] octets = new byte[4];
+            for (int i = 0; i < 4; i++) {
+                String part = parts[i];
+                if (part.isEmpty() || part.length() > 3) {
+                    return null;
+                }
+                int val = 0;
+                for (int j = 0; j < part.length(); j++) {
+                    char ch = part.charAt(j);
+                    if (ch < '0' || ch > '9') {
+                        return null;
+                    }
+                    val = val * 10 + (ch - '0');
+                }
+                if (val > 255) {
+                    return null;
+                }
+                octets[i] = (byte) val;
+            }
+            try {
+                return InetAddress.getByAddress(octets);
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     public void setGlobalIntensityScale(float scale) {
@@ -130,13 +216,14 @@ public final class LHUdpClient implements AutoCloseable {
 
     private boolean sendControlBytes(byte[] controlFrame, String label) {
         synchronized (sendLock) {
-            if (!ensureSocketLocked()) {
+            if (!ensureChannelLocked() || targetAddress == null) {
                 return false;
             }
             try {
                 System.arraycopy(controlFrame, 0, txBytes, 0, LHEventPacket.PACKET_SIZE_BYTES);
-                txDatagram.setData(txBytes, 0, LHEventPacket.PACKET_SIZE_BYTES);
-                socket.send(txDatagram);
+                txBuffer.position(0);
+                txBuffer.limit(LHEventPacket.PACKET_SIZE_BYTES);
+                channel.send(txBuffer, targetAddress);
                 sentPacketCount.incrementAndGet();
                 if (debugLogging) {
                     debugLogger.accept("TX CTRL " + label);
@@ -154,14 +241,16 @@ public final class LHUdpClient implements AutoCloseable {
             return;
         }
         synchronized (sendLock) {
-            if (!ensureSocketLocked()) {
+            if (!ensureChannelLocked() || targetAddress == null) {
                 return;
             }
             try {
                 int seq = sequenceCounter.incrementAndGet();
+                txBuffer.clear();
                 packet.writeTo(txBuffer, 0, seq, globalIntensityScale);
-                txDatagram.setData(txBytes, 0, LHEventPacket.PACKET_SIZE_BYTES);
-                socket.send(txDatagram);
+                txBuffer.position(0);
+                txBuffer.limit(LHEventPacket.PACKET_SIZE_BYTES);
+                channel.send(txBuffer, targetAddress);
                 sentPacketCount.incrementAndGet();
                 if (debugLogging) {
                     debugLogger.accept(String.format(
@@ -190,7 +279,7 @@ public final class LHUdpClient implements AutoCloseable {
             return;
         }
         synchronized (sendLock) {
-            if (!ensureSocketLocked()) {
+            if (!ensureChannelLocked() || targetAddress == null) {
                 return;
             }
             int idx = 0;
@@ -198,13 +287,15 @@ public final class LHUdpClient implements AutoCloseable {
                 int chunk = Math.min(MAX_BATCH_PACKETS, packets.size() - idx);
                 int byteLen = chunk * LHEventPacket.PACKET_SIZE_BYTES;
                 try {
+                    txBuffer.clear();
                     for (int i = 0; i < chunk; i++) {
                         LHEventPacket p = packets.get(idx + i);
                         int seq = sequenceCounter.incrementAndGet();
                         p.writeTo(txBuffer, i * LHEventPacket.PACKET_SIZE_BYTES, seq, globalIntensityScale);
                     }
-                    txDatagram.setData(txBytes, 0, byteLen);
-                    socket.send(txDatagram);
+                    txBuffer.position(0);
+                    txBuffer.limit(byteLen);
+                    channel.send(txBuffer, targetAddress);
                     sentPacketCount.addAndGet(chunk);
                     if (debugLogging) {
                         LHEventPacket first = packets.get(idx);
@@ -222,15 +313,11 @@ public final class LHUdpClient implements AutoCloseable {
         }
     }
 
-    private boolean ensureSocketLocked() {
+    private boolean ensureChannelLocked() {
         try {
-            if (socket == null || socket.isClosed()) {
-                socket = new DatagramSocket();
-            }
-            if (targetAddress == null) {
-                targetAddress = InetAddress.getByName(host);
-                txDatagram.setAddress(targetAddress);
-                txDatagram.setPort(port);
+            if (channel == null || !channel.isOpen()) {
+                channel = DatagramChannel.open();
+                channel.configureBlocking(false);
             }
             return true;
         } catch (Exception ex) {
@@ -242,10 +329,14 @@ public final class LHUdpClient implements AutoCloseable {
     @Override
     public void close() {
         synchronized (sendLock) {
-            if (socket != null && !socket.isClosed()) {
-                socket.close();
+            endpointGeneration.incrementAndGet();
+            if (channel != null && channel.isOpen()) {
+                try {
+                    channel.close();
+                } catch (Exception ignored) {
+                }
             }
-            socket = null;
+            channel = null;
         }
     }
 }
