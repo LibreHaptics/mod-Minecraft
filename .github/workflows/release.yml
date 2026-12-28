@@ -166,6 +166,19 @@ jobs:
                   if pat:
                       matches = [f for f in files if fnmatch.fnmatch(f, pat)]
                       assert matches, f"Target '{target_name}' assetPattern '{pat}' matched no files in dist/: {files}"
+                  variants = step.get("variants", [])
+                  for vi, variant in enumerate(variants):
+                      vpat = variant.get("assetPattern", "")
+                      if vpat:
+                          vmatches = [f for f in files if fnmatch.fnmatch(f, vpat)]
+                          assert vmatches, f"Target '{target_name}' variant[{vi}] assetPattern '{vpat}' matched no files in dist/: {files}"
+              if target_name in ("pcvr", "pc"):
+                  covered = set()
+                  for step in target.get("install", {}).get("steps", []):
+                      for variant in step.get("variants", []):
+                          covered.update(variant.get("gameVersions", []))
+                  for mc in expected_mcs:
+                      assert mc in covered, f"Target '{target_name}' variants missing coverage for MC {mc}"
           print(f"All {len(files)} JARs verified against versions.json and librehaptics-mod.json.")
           PY
 
