@@ -20,30 +20,38 @@ public abstract class LivingEntityMixin {
 
     @Inject(method = "completeUsingItem", at = @At("HEAD"))
     private void librehaptics$onCompleteUsingItem(CallbackInfo ci) {
-        if (!((Object) this instanceof LocalPlayer self)) {
-            return;
-        }
-        if (self != Minecraft.getInstance().player) {
-            return;
-        }
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        ItemStack using = self.getUseItem();
-        if (!using.isEmpty()) {
-            ctrl.onConsumeComplete(self, using.copy());
+        try {
+            if (!((Object) this instanceof LocalPlayer self)) {
+                return;
+            }
+            if (self != Minecraft.getInstance().player) {
+                return;
+            }
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            ItemStack using = self.getUseItem();
+            if (!using.isEmpty()) {
+                ctrl.onConsumeComplete(self, using.copy());
+            }
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("LivingEntity.completeUsingItem", t);
         }
     }
 
     @Inject(method = "handleDamageEvent", at = @At("HEAD"))
     private void librehaptics$onLivingHandleDamageEvent(DamageSource source, CallbackInfo ci) {
-        if (!((Object) this instanceof LocalPlayer self)) {
-            return;
+        try {
+            if (!((Object) this instanceof LocalPlayer self)) {
+                return;
+            }
+            if (self != Minecraft.getInstance().player) {
+                return;
+            }
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            ctrl.onDamageEventPacket(self, source, source != null ? source.getSourcePosition() : null);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("LivingEntity.handleDamageEvent", t);
         }
-        if (self != Minecraft.getInstance().player) {
-            return;
-        }
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        ctrl.onDamageEventPacket(self, source, source != null ? source.getSourcePosition() : null);
     }
 }

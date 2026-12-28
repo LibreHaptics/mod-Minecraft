@@ -69,13 +69,15 @@ class HapticSynthesizerTest {
     }
 
     @Test
-    void underwaterSwimmingIsLocalizedGentleAndWave6Sustained() {
+    void underwaterSwimmingIsFullVestMinimalWhisperAndLowAirIsGentle() {
         LHEventPacket swim = HapticSynthesizer.swimStroke(1.0f, 1.0f).get(0);
-        assertEquals(0.65f, swim.entryPosZ(), 1e-4f, "Localized front-chest swim cue sits at Z=0.65");
-        assertEquals(0.75f, swim.spreadRadius(), 1e-4f, "Swim spread must stay localized (< 1.0)");
-        assertTrue(swim.energy() >= 0.14f && swim.energy() <= 0.26f, "Swim energy must clear ERM threshold in 0.14..0.26");
-        assertEquals(0.20f, swim.attackSharpness(), 1e-4f);
-        assertEquals(LHWaveShape.TRIANGLE, swim.waveShape());
+        assertEquals(0.0f, swim.entryPosX(), 1e-4f, "Symmetrical full-vest swim cue sits at center X=0");
+        assertEquals(0.0f, swim.entryPosY(), 1e-4f, "Symmetrical full-vest swim cue sits at center Y=0");
+        assertEquals(0.0f, swim.entryPosZ(), 1e-4f, "Symmetrical full-vest swim cue sits at center Z=0");
+        assertTrue(swim.spreadRadius() >= 2.0f, "Swim spread must wrap all torso motors symmetrically");
+        assertTrue(swim.energy() >= 0.08f && swim.energy() <= 0.14f, "Swim energy must stay at minimal underwater whisper level (actual=" + swim.energy() + ")");
+        assertEquals(0.06f, swim.attackSharpness(), 1e-4f);
+        assertEquals(LHWaveShape.SINE, swim.waveShape());
         assertNotEquals(0, swim.flags() & LHFlags.SUPPRESS_EMS);
         assertEquals(LHFlags.REPLACE_BY_HASH, swim.flags() & LHFlags.REPLACE_BY_HASH);
         assertEquals(0, swim.flags() & LHFlags.SUSTAINED, "Slow 420ms swimStroke must NOT set SUSTAINED");
@@ -149,6 +151,19 @@ class HapticSynthesizerTest {
         List<LHEventPacket> crossbow = HapticSynthesizer.crossbowFire(true, 1.0f);
         assertNotEquals(0, crossbow.get(0).flags() & LHFlags.PREFER_EMS);
         assertEquals(crossbow.get(0).effectHash(), crossbow.get(1).effectHash());
+        assertTrue(crossbow.get(0).energy() <= 1.05f, "Rebalanced crossbow recoil must leave headroom for incoming damage");
+
+        List<LHEventPacket> bowNonCrit = HapticSynthesizer.meleeHit(true, HapticSynthesizer.WeaponKind.SWORD, 1.0f, false, 1.0f);
+        assertTrue(bowNonCrit.get(0).energy() <= 0.80f, "Standing sword hit must stay below the 0.80 soft-clip knee");
+
+        List<LHEventPacket> riptide = HapticSynthesizer.riptideLaunch(true, 1.0f);
+        assertEquals(2, riptide.size());
+        assertEquals(LHZoneHint.TORSO, riptide.get(0).zoneHint());
+        assertNotEquals(0, riptide.get(0).flags() & LHFlags.SUPPRESS_EMS);
+        assertEquals(LHZoneHint.ARM_RIGHT, riptide.get(1).zoneHint());
+        assertNotEquals(0, riptide.get(1).flags() & LHFlags.PREFER_EMS);
+        assertEquals(riptide.get(0).effectHash(), riptide.get(1).effectHash());
+        assertEquals(LHEffectHash.fnv1a32(HapticSynthesizer.FX_RIPTIDE_LAUNCH), riptide.get(0).effectHash());
     }
 
     @Test
@@ -199,6 +214,7 @@ class HapticSynthesizerTest {
         batches.add(HapticSynthesizer.climbLatch(false, 1f));
         batches.add(HapticSynthesizer.backpackHolster(true, 1f));
         batches.add(HapticSynthesizer.swimStroke(0.5f, 1f));
+        batches.add(HapticSynthesizer.riptideLaunch(true, 1f));
         batches.add(HapticSynthesizer.rowStroke(true, 0.8f, 1f));
         batches.add(HapticSynthesizer.teleportWhoosh(1f));
         batches.add(HapticSynthesizer.elytraWind(1.2f, 1f));
@@ -233,6 +249,7 @@ class HapticSynthesizerTest {
             }
         }
         assertEquals(uniqueHashes, emittedHashes, "ALL_EFFECT_NAMES catalog must match every emitted synthesizer hash");
+        assertEquals(61, HapticSynthesizer.ALL_EFFECT_NAMES.size(), "Expected 61 canonical effects including RiptideLaunch");
     }
 
     @Test

@@ -11,21 +11,27 @@ pluginManagement {
 }
 
 plugins {
-    id("dev.kikugie.stonecutter") version "0.7.11"
+    id("dev.kikugie.stonecutter") version "0.10.1"
 }
 
 @Suppress("UNCHECKED_CAST")
 val versionsConfig = JsonSlurper().parse(file("versions.json")) as Map<String, Any>
 @Suppress("UNCHECKED_CAST")
 val versionEntries = versionsConfig["versions"] as List<Map<String, Any>>
-val mcVersions = versionEntries.map { it["mc"].toString() }
 
 stonecutter {
     kotlinController = true
     centralScript = "build.gradle.kts"
 
     create(rootProject) {
-        versions(*mcVersions.toTypedArray())
+        for (entry in versionEntries) {
+            val mc = entry["mc"].toString()
+            val unobf = (entry["unobfuscated"] as? Boolean) == true
+            val node = version(mc)
+            if (unobf) {
+                node.buildscript("build.unobf.gradle.kts")
+            }
+        }
         vcsVersion = versionsConfig["vcsVersion"].toString()
     }
 }

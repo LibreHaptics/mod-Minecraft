@@ -16,7 +16,7 @@ import java.util.function.Consumer;
  * frames targeting LibreHaptics Player Lite / Core ({@code UdpEventReceiver}, default {@code 127.0.0.1:19800}).
  *
  * <p>Per LH defensive modding rules, this client uses a non-blocking {@link DatagramChannel},
- * reuses a single pre-allocated direct-index {@link ByteBuffer}, resolves numeric IPv4/loopback
+ * reuses a single pre-allocated direct {@link ByteBuffer}, resolves numeric IPv4/loopback
  * literals without DNS calls, resolves non-literal hostnames asynchronously off the client thread,
  * and silently isolates network errors so Minecraft / QuestCraft gameplay never stalls.
  */
@@ -26,8 +26,9 @@ public final class LHUdpClient implements AutoCloseable {
     private static final int MAX_BATCH_PACKETS = 8;
 
     private final Object sendLock = new Object();
-    private final byte[] txBytes = new byte[LHEventPacket.PACKET_SIZE_BYTES * MAX_BATCH_PACKETS];
-    private final ByteBuffer txBuffer = ByteBuffer.wrap(txBytes).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer txBuffer = ByteBuffer
+            .allocateDirect(LHEventPacket.PACKET_SIZE_BYTES * MAX_BATCH_PACKETS)
+            .order(ByteOrder.LITTLE_ENDIAN);
     private final AtomicInteger sequenceCounter = new AtomicInteger(0);
     private final AtomicLong endpointGeneration = new AtomicLong(0);
     private final AtomicLong sentPacketCount = new AtomicLong(0);
@@ -220,15 +221,19 @@ public final class LHUdpClient implements AutoCloseable {
                 return false;
             }
             try {
-                System.arraycopy(controlFrame, 0, txBytes, 0, LHEventPacket.PACKET_SIZE_BYTES);
-                txBuffer.position(0);
-                txBuffer.limit(LHEventPacket.PACKET_SIZE_BYTES);
-                channel.send(txBuffer, targetAddress);
-                sentPacketCount.incrementAndGet();
-                if (debugLogging) {
-                    debugLogger.accept("TX CTRL " + label);
+                txBuffer.clear();
+                txBuffer.put(controlFrame, 0, LHEventPacket.PACKET_SIZE_BYTES);
+                txBuffer.flip();
+                int sent = channel.send(txBuffer, targetAddress);
+                if (sent == LHEventPacket.PACKET_SIZE_BYTES) {
+                    sentPacketCount.incrementAndGet();
+                    if (debugLogging) {
+                        debugLogger.accept("TX CTRL " + label);
+                    }
+                    return true;
                 }
-                return true;
+                errorCount.incrementAndGet();
+                return false;
             } catch (Exception ex) {
                 errorCount.incrementAndGet();
                 return false;
@@ -250,15 +255,19 @@ public final class LHUdpClient implements AutoCloseable {
                 packet.writeTo(txBuffer, 0, seq, globalIntensityScale);
                 txBuffer.position(0);
                 txBuffer.limit(LHEventPacket.PACKET_SIZE_BYTES);
-                channel.send(txBuffer, targetAddress);
-                sentPacketCount.incrementAndGet();
-                if (debugLogging) {
-                    debugLogger.accept(String.format(
-                            "TX #%d hash=%s bus=%s zone=%s pos=(%.2f,%.2f,%.2f) spread=%.2f E=%.2f sharp=%.2f f=%.0fHz decay=%.0fms",
-                            seq, LHEffectHash.toHex(packet.effectHash()), packet.busId(), packet.zoneHint(),
-                            packet.entryPosX(), packet.entryPosY(), packet.entryPosZ(),
-                            packet.spreadRadius(), packet.energy() * globalIntensityScale,
-                            packet.attackSharpness(), packet.baseFreqHz(), packet.decayMs()));
+                int sent = channel.send(txBuffer, targetAddress);
+                if (sent == LHEventPacket.PACKET_SIZE_BYTES) {
+                    sentPacketCount.incrementAndGet();
+                    if (debugLogging) {
+                        debugLogger.accept(String.format(
+                                "TX #%d hash=%s bus=%s zone=%s pos=(%.2f,%.2f,%.2f) spread=%.2f E=%.2f sharp=%.2f f=%.0fHz decay=%.0fms",
+                                seq, LHEffectHash.toHex(packet.effectHash()), packet.busId(), packet.zoneHint(),
+                                packet.entryPosX(), packet.entryPosY(), packet.entryPosZ(),
+                                packet.spreadRadius(), packet.energy() * globalIntensityScale,
+                                packet.attackSharpness(), packet.baseFreqHz(), packet.decayMs()));
+                    }
+                } else {
+                    errorCount.incrementAndGet();
                 }
             } catch (Exception ex) {
                 errorCount.incrementAndGet();
@@ -295,15 +304,19 @@ public final class LHUdpClient implements AutoCloseable {
                     }
                     txBuffer.position(0);
                     txBuffer.limit(byteLen);
-                    channel.send(txBuffer, targetAddress);
-                    sentPacketCount.addAndGet(chunk);
-                    if (debugLogging) {
-                        LHEventPacket first = packets.get(idx);
-                        debugLogger.accept(String.format(
-                                "TX batch(%d) hash=%s first=%s/%s pos=(%.2f,%.2f,%.2f) E=%.2f sharp=%.2f",
-                                chunk, LHEffectHash.toHex(first.effectHash()), first.busId(), first.zoneHint(),
-                                first.entryPosX(), first.entryPosY(), first.entryPosZ(),
-                                first.energy() * globalIntensityScale, first.attackSharpness()));
+                    int sent = channel.send(txBuffer, targetAddress);
+                    if (sent == byteLen) {
+                        sentPacketCount.addAndGet(chunk);
+                        if (debugLogging) {
+                            LHEventPacket first = packets.get(idx);
+                            debugLogger.accept(String.format(
+                                    "TX batch(%d) hash=%s first=%s/%s pos=(%.2f,%.2f,%.2f) E=%.2f sharp=%.2f",
+                                    chunk, LHEffectHash.toHex(first.effectHash()), first.busId(), first.zoneHint(),
+                                    first.entryPosX(), first.entryPosY(), first.entryPosZ(),
+                                    first.energy() * globalIntensityScale, first.attackSharpness()));
+                        }
+                    } else {
+                        errorCount.incrementAndGet();
                     }
                 } catch (Exception ex) {
                     errorCount.incrementAndGet();

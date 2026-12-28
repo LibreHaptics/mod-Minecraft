@@ -136,10 +136,10 @@ public final class LibreHapticsConfig {
         if (port <= 0 || port > 65535) port = LHUdpClient.DEFAULT_PORT;
         globalIntensity = clamp(globalIntensity, 0.0f, 2.0f, 1.0f);
         damageIntensity = clamp(damageIntensity, 0.0f, 2.0f, 1.0f);
-        weaponIntensity = clamp(weaponIntensity, 0.0f, 2.0f, 0.9f);
-        environmentIntensity = clamp(environmentIntensity, 0.0f, 2.0f, 0.85f);
-        vitalsIntensity = clamp(vitalsIntensity, 0.0f, 2.0f, 0.75f);
-        locomotionIntensity = clamp(locomotionIntensity, 0.0f, 2.0f, 0.65f);
+        weaponIntensity = clamp(weaponIntensity, 0.0f, 2.0f, 1.0f);
+        environmentIntensity = clamp(environmentIntensity, 0.0f, 2.0f, 1.0f);
+        vitalsIntensity = clamp(vitalsIntensity, 0.0f, 2.0f, 0.85f);
+        locomotionIntensity = clamp(locomotionIntensity, 0.0f, 2.0f, 0.85f);
         lowHealthHeartbeatThreshold = clamp(lowHealthHeartbeatThreshold, 1.0f, 14.0f, 6.0f);
         maxExplosionDistanceBlocks = clamp(maxExplosionDistanceBlocks, 4.0f, 40.0f, 18.0f);
     }

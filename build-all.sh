@@ -4,16 +4,20 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# Locate JDK 21 (required to execute Fabric Loom 1.13+; Java 17 targets compile strictly via --release 17)
+# Locate JDK 25 (required to execute Fabric Loom 1.20+ and MC 26.x; Java 17/21 targets compile via --release)
 resolve_java_home() {
+  if [[ -n "${JAVA_HOME_25_X64:-}" && -x "${JAVA_HOME_25_X64}/bin/java" ]]; then
+    echo "$JAVA_HOME_25_X64"
+    return 0
+  fi
   if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
     echo "$JAVA_HOME"
     return 0
   fi
   for candidate in \
-    /usr/lib/jvm/java-21-* \
-    /usr/lib/jvm/temurin-21-* \
-    /usr/lib/jvm/jdk-21*; do
+    /usr/lib/jvm/java-25-* \
+    /usr/lib/jvm/temurin-25-* \
+    /usr/lib/jvm/jdk-25*; do
     if [[ -x "${candidate}/bin/java" ]]; then
       echo "$candidate"
       return 0
@@ -28,7 +32,7 @@ resolve_java_home() {
 
 JAVA_HOME_DIR="$(resolve_java_home || true)"
 if [[ -z "${JAVA_HOME_DIR:-}" || ! -x "${JAVA_HOME_DIR}/bin/java" ]]; then
-  echo "ERROR: JDK 21 not found. Set JAVA_HOME to a JDK 21 installation and re-run." >&2
+  echo "ERROR: JDK 25 not found. Set JAVA_HOME to a JDK 25 installation and re-run." >&2
   exit 1
 fi
 

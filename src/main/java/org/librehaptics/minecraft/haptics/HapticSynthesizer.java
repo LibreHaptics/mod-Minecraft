@@ -20,10 +20,10 @@ import java.util.List;
  * <ul>
  *   <li>Pure unit-cylinder TCS coordinates for torso hits (lateral flank spanning &amp; flat-vest
  *       projection are handled downstream by {@code LoomLiteEngine} / PCVR Core).</li>
- *   <li>ERM-friendly durations (&gt;= 75 ms tactile cues, 130–220 ms combat impacts) and punchy
- *       incoming damage floors so even low-HP armored hits feel unmistakable.</li>
- *   <li>Subtle, localized underwater swimming &amp; low-air cues (strictly &lt; 1.0 spread so they
- *       never trigger full-vest front+back shockwave wrapping) paired with a crisp entry splash.</li>
+ *   <li>ERM-friendly durations (&gt;= 75 ms tactile cues, 120-210 ms combat impacts) with balanced
+ *       incoming damage vs. weapon recoil scaling for Loom v2/v3 soft-clipping headroom.</li>
+ *   <li>Ultra-gentle full-vest underwater surround (0.085-0.130 energy, 2.25 m spread, sine wave)
+ *       paired with a crisp localized entry splash and gentle low-air cue.</li>
  *   <li>Explicit {@link LHFlags#PREFER_EMS} or {@link LHFlags#SUPPRESS_EMS} on every packet,
  *       zero {@link LHFlags#PENETRATION} bits on {@code PARAMETRIC} payloads, and deterministic
  *       32-bit FNV-1a {@code effect_hash} at offset {@code 0x3C}.</li>
@@ -87,6 +87,7 @@ public final class HapticSynthesizer {
     public static final String FX_CLIMB_LATCH = "ClimbLatch";
     public static final String FX_BACKPACK_HOLSTER = "BackpackHolster";
     public static final String FX_SWIM_STROKE = "SwimStroke";
+    public static final String FX_RIPTIDE_LAUNCH = "RiptideLaunch";
     public static final String FX_ROW_STROKE = "RowStroke";
     public static final String FX_TELEPORT_WHOOSH = "TeleportWhoosh";
     public static final String FX_ELYTRA_WIND = "ElytraWind";
@@ -114,7 +115,7 @@ public final class HapticSynthesizer {
             FX_BURNING_PULSE, FX_FREEZING_PULSE, FX_LOW_AIR_PULSE,
             FX_HEARTBEAT_LUB, FX_HEARTBEAT_DUB, FX_HUNGER_GROWL,
             FX_CONSUME_EAT_TICK, FX_CONSUME_DRINK_TICK, FX_POTION_BENEFICIAL, FX_POTION_HARMFUL, FX_CONSUME_COMPLETE,
-            FX_CLIMB_LATCH, FX_BACKPACK_HOLSTER, FX_SWIM_STROKE, FX_ROW_STROKE, FX_TELEPORT_WHOOSH,
+            FX_CLIMB_LATCH, FX_BACKPACK_HOLSTER, FX_SWIM_STROKE, FX_RIPTIDE_LAUNCH, FX_ROW_STROKE, FX_TELEPORT_WHOOSH,
             FX_ELYTRA_WIND, FX_FIREWORK_BOOST, FX_RAIN_DROP,
             FX_TOTEM_POP, FX_PLAYER_DEATH, FX_PORTAL_WARP,
             FX_ARMOR_BREAK_HEAD, FX_TOOL_BREAK, FX_ARMOR_BREAK_FEET, FX_ARMOR_BREAK_TORSO, FX_LEVEL_UP
@@ -171,6 +172,7 @@ public final class HapticSynthesizer {
     private static final int H_CLIMB_LATCH = LHEffectHash.fnv1a32(FX_CLIMB_LATCH);
     private static final int H_BACKPACK_HOLSTER = LHEffectHash.fnv1a32(FX_BACKPACK_HOLSTER);
     public static final int H_SWIM_STROKE = LHEffectHash.fnv1a32(FX_SWIM_STROKE);
+    private static final int H_RIPTIDE_LAUNCH = LHEffectHash.fnv1a32(FX_RIPTIDE_LAUNCH);
     private static final int H_ROW_STROKE = LHEffectHash.fnv1a32(FX_ROW_STROKE);
     private static final int H_TELEPORT_WHOOSH = LHEffectHash.fnv1a32(FX_TELEPORT_WHOOSH);
     public static final int H_ELYTRA_WIND = LHEffectHash.fnv1a32(FX_ELYTRA_WIND);
@@ -216,9 +218,8 @@ public final class HapticSynthesizer {
     /**
      * Synthesizes directional combat / environmental damage taken by the local player.
      *
-     * <p>Calibrated against Blade &amp; Sorcery / CSVR on BLE ERM vests: even light 1–3 HP armored
-     * hits deliver an unmistakable punch (&gt;= 0.95 energy, 130–210 ms decay) scaling up to 1.80+
-     * on heavy hits.
+     * <p>Calibrated for Loom v2/v3 soft-clipper dynamics (knee at 0.80): light grazes scale down
+     * around 0.35-0.45 while heavy hits (>= 8 half-hearts) bypass sidechain ducking and push past 1.15.
      *
      * @param kind         classified damage category
      * @param damageAmount damage in half-hearts (20 = full player health)
@@ -459,7 +460,7 @@ public final class HapticSynthesizer {
      */
     public static List<LHEventPacket> bowDrawStep(boolean isRightDrawHand, float drawPercent, boolean fullyCharged, float scale) {
         float pct = clamp(drawPercent, 0.05f, 1.0f);
-        float energy = (0.36f + 0.36f * pct + (fullyCharged ? 0.20f : 0.0f)) * scale;
+        float energy = (0.26f + 0.28f * pct + (fullyCharged ? 0.16f : 0.0f)) * scale;
         float sharpness = fullyCharged ? 0.86f : 0.65f;
         float freq = 105f + pct * 95f;
         float decay = fullyCharged ? 95f : 78f;
@@ -477,12 +478,12 @@ public final class HapticSynthesizer {
      * Crisp bow arrow release recoil (drawing arm snap + bow shoulder follow-through).
      */
     public static List<LHEventPacket> bowRelease(boolean isRightDrawHand, float drawPercent, float scale) {
-        float power = clamp(0.82f + 0.58f * clamp(drawPercent, 0.1f, 1.0f), 0.78f, 1.45f) * scale;
+        float power = clamp(0.55f + 0.40f * clamp(drawPercent, 0.1f, 1.0f), 0.55f, 0.95f) * scale;
         return List.of(
                 armPulse(isRightDrawHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS,
                         power, 0.90f, 125f, 115f, LHWaveShape.IMPULSE, H_BOW_RELEASE),
                 shoulderPulse(!isRightDrawHand, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
-                        power * 0.80f, 0.68f, 88f, 135f, H_BOW_RELEASE)
+                        power * 0.75f, 0.68f, 88f, 135f, H_BOW_RELEASE)
         );
     }
 
@@ -492,9 +493,9 @@ public final class HapticSynthesizer {
     public static List<LHEventPacket> crossbowLoaded(boolean isRightHand, float scale) {
         return List.of(
                 armPulse(isRightHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
-                        0.72f * scale, 0.84f, 195f, 85f, LHWaveShape.IMPULSE, H_CROSSBOW_LOADED),
+                        0.52f * scale, 0.84f, 195f, 85f, LHWaveShape.IMPULSE, H_CROSSBOW_LOADED),
                 shoulderPulse(isRightHand, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
-                        0.55f * scale, 0.62f, 140f, 95f, H_CROSSBOW_LOADED)
+                        0.40f * scale, 0.62f, 140f, 95f, H_CROSSBOW_LOADED)
         );
     }
 
@@ -504,9 +505,9 @@ public final class HapticSynthesizer {
     public static List<LHEventPacket> crossbowFire(boolean isRightHand, float scale) {
         return List.of(
                 armPulse(isRightHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS,
-                        1.35f * scale, 0.94f, 75f, 135f, LHWaveShape.IMPULSE, H_CROSSBOW_FIRE),
+                        0.95f * scale, 0.94f, 75f, 135f, LHWaveShape.IMPULSE, H_CROSSBOW_FIRE),
                 shoulderPulse(isRightHand, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
-                        1.18f * scale, 0.78f, 58f, 155f, H_CROSSBOW_FIRE)
+                        0.85f * scale, 0.78f, 58f, 155f, H_CROSSBOW_FIRE)
         );
     }
 
@@ -527,7 +528,7 @@ public final class HapticSynthesizer {
 
         switch (weapon) {
             case SWORD -> {
-                baseEnergy = 1.02f;
+                baseEnergy = 0.72f;
                 sharpness = isCrit ? 0.95f : 0.88f;
                 freq = 185f;
                 decay = 105f;
@@ -536,7 +537,7 @@ public final class HapticSynthesizer {
                 hash = H_MELEE_SWORD;
             }
             case AXE -> {
-                baseEnergy = 1.22f;
+                baseEnergy = 0.86f;
                 sharpness = 0.92f;
                 freq = 72f;
                 decay = 135f;
@@ -545,7 +546,7 @@ public final class HapticSynthesizer {
                 hash = H_MELEE_AXE;
             }
             case MACE -> {
-                baseEnergy = 1.42f;
+                baseEnergy = 0.98f;
                 sharpness = 0.94f;
                 freq = 50f;
                 decay = 175f;
@@ -554,7 +555,7 @@ public final class HapticSynthesizer {
                 hash = H_MELEE_MACE;
             }
             case TRIDENT -> {
-                baseEnergy = 1.08f;
+                baseEnergy = 0.78f;
                 sharpness = 0.90f;
                 freq = 155f;
                 decay = 115f;
@@ -563,7 +564,7 @@ public final class HapticSynthesizer {
                 hash = H_MELEE_TRIDENT;
             }
             case TOOL -> {
-                baseEnergy = 0.88f;
+                baseEnergy = 0.62f;
                 sharpness = 0.78f;
                 freq = 125f;
                 decay = 100f;
@@ -572,7 +573,7 @@ public final class HapticSynthesizer {
                 hash = H_MELEE_TOOL;
             }
             default -> {
-                baseEnergy = 0.75f;
+                baseEnergy = 0.52f;
                 sharpness = 0.68f;
                 freq = 95f;
                 decay = 95f;
@@ -582,7 +583,7 @@ public final class HapticSynthesizer {
             }
         }
 
-        float e = clamp(baseEnergy * (0.62f + 0.38f * charge) * critBoost, 0.55f, 1.65f) * scale;
+        float e = clamp(baseEnergy * (0.62f + 0.38f * charge) * critBoost, 0.38f, 1.28f) * scale;
         int armFlags = LHFlags.ACTIVE_BRAKING | (preferEms ? LHFlags.PREFER_EMS : LHFlags.SUPPRESS_EMS);
         List<LHEventPacket> packets = new ArrayList<>(2);
         packets.add(armPulse(isRightHand, LHBusId.WEAPON_RECOIL, armFlags, e, sharpness, freq, decay, shape, hash));
@@ -597,9 +598,9 @@ public final class HapticSynthesizer {
     public static List<LHEventPacket> shieldBlock(boolean isRightShieldHand, float scale) {
         return List.of(
                 armPulse(isRightShieldHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.PREFER_EMS,
-                        1.45f * scale, 0.95f, 68f, 145f, LHWaveShape.SQUARE, H_SHIELD_BLOCK),
+                        1.05f * scale, 0.95f, 68f, 145f, LHWaveShape.SQUARE, H_SHIELD_BLOCK),
                 shoulderPulse(isRightShieldHand, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.BYPASS_LIMITER | LHFlags.SUPPRESS_EMS,
-                        1.25f * scale, 0.78f, 55f, 170f, H_SHIELD_BLOCK)
+                        0.92f * scale, 0.78f, 55f, 170f, H_SHIELD_BLOCK)
         );
     }
 
@@ -607,7 +608,7 @@ public final class HapticSynthesizer {
      * Throw / cast impulse (trident, ender pearl, snowball, wind charge, fishing rod).
      */
     public static List<LHEventPacket> itemThrow(boolean isRightHand, float intensity, float scale) {
-        float e = clamp(0.45f + 0.80f * clamp(intensity, 0.25f, 1.0f), 0.55f, 1.25f) * scale;
+        float e = clamp(0.38f + 0.52f * clamp(intensity, 0.25f, 1.0f), 0.42f, 0.90f) * scale;
         int armFlags = LHFlags.ACTIVE_BRAKING | (intensity >= 0.80f ? LHFlags.PREFER_EMS : LHFlags.SUPPRESS_EMS);
         return List.of(
                 armPulse(isRightHand, LHBusId.WEAPON_RECOIL, armFlags, e, 0.83f, 145f, 92f, LHWaveShape.IMPULSE, H_ITEM_THROW),
@@ -621,13 +622,13 @@ public final class HapticSynthesizer {
      */
     public static List<LHEventPacket> miningTick(boolean isRightHand, float blockHardness, float scale) {
         float hardFactor = clamp(blockHardness / 5.0f, 0.15f, 1.0f);
-        float e = (0.42f + 0.38f * hardFactor) * scale;
+        float e = (0.30f + 0.28f * hardFactor) * scale;
         float freq = 175f - hardFactor * 80f;
         return List.of(
                 armPulse(isRightHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
                         e, 0.70f, freq, 78f, LHWaveShape.TRIANGLE, H_MINING_TICK),
                 shoulderPulse(isRightHand, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
-                        e * 0.58f, 0.50f, freq * 0.85f, 84f, H_MINING_TICK)
+                        e * 0.55f, 0.50f, freq * 0.85f, 84f, H_MINING_TICK)
         );
     }
 
@@ -636,12 +637,12 @@ public final class HapticSynthesizer {
      */
     public static List<LHEventPacket> blockBreak(boolean isRightHand, float blockHardness, float scale) {
         float hardFactor = clamp(blockHardness / 5.0f, 0.20f, 1.0f);
-        float e = (0.68f + 0.42f * hardFactor) * scale;
+        float e = (0.48f + 0.30f * hardFactor) * scale;
         return List.of(
                 armPulse(isRightHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
                         e, 0.85f, 150f, 105f, LHWaveShape.IMPULSE, H_BLOCK_BREAK),
                 shoulderPulse(isRightHand, true, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS,
-                        e * 0.68f, 0.64f, 108f, 118f, H_BLOCK_BREAK)
+                        e * 0.65f, 0.64f, 108f, 118f, H_BLOCK_BREAK)
         );
     }
 
@@ -927,24 +928,47 @@ public final class HapticSynthesizer {
     }
 
     /**
-     * Gentle localized underwater swimming pulse on front chest (spread strictly &lt; 1.0,
-     * energy 0.14..0.26 above BLE ERM threshold).
+     * Minimal symmetrical full-vest underwater surround tuned for TrueGear v0.6.0 0-100 scaling.
      */
     public static List<LHEventPacket> swimStroke(float speedNorm, float scale) {
-        float e = clamp(0.14f + 0.12f * clamp(speedNorm, 0.0f, 1.0f), 0.14f, 0.26f) * scale;
+        float e = clamp(0.085f + 0.045f * clamp(speedNorm, 0.0f, 1.0f), 0.085f, 0.130f) * scale;
         return List.of(LHEventPacket.builder()
                 .bus(LHBusId.ENVIRONMENT)
                 .zone(LHZoneHint.TORSO)
                 .flags(LHFlags.SUPPRESS_EMS | LHFlags.REPLACE_BY_HASH)
-                .pos(0f, 0.10f, 0.65f)
-                .spread(0.75f)
+                .pos(0f, 0.0f, 0.0f)
+                .spread(2.25f)
                 .energy(e)
-                .sharpness(0.20f)
-                .freq(52f)
-                .decayMs(240f)
-                .wave(LHWaveShape.TRIANGLE)
+                .sharpness(0.06f)
+                .freq(45f)
+                .decayMs(220f)
+                .wave(LHWaveShape.SINE)
                 .effectHash(H_SWIM_STROKE)
                 .build());
+    }
+
+    /**
+     * Riptide Trident spiral launch burst across torso and throwing arm (shared {@code RiptideLaunch} hash).
+     */
+    public static List<LHEventPacket> riptideLaunch(boolean isRightHand, float scale) {
+        return List.of(
+                LHEventPacket.builder()
+                        .bus(LHBusId.ENVIRONMENT)
+                        .zone(LHZoneHint.TORSO)
+                        .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
+                        .pos(0f, 0.10f, 0.35f)
+                        .spread(1.75f)
+                        .energy(0.88f * scale)
+                        .sharpness(0.68f)
+                        .freq(72f)
+                        .glide(135f)
+                        .decayMs(280f)
+                        .wave(LHWaveShape.SINE)
+                        .effectHash(H_RIPTIDE_LAUNCH)
+                        .build(),
+                armPulse(isRightHand, LHBusId.WEAPON_RECOIL, LHFlags.ACTIVE_BRAKING | LHFlags.PREFER_EMS,
+                        0.82f * scale, 0.84f, 145f, 130f, LHWaveShape.TRIANGLE, H_RIPTIDE_LAUNCH)
+        );
     }
 
     /**
@@ -1012,7 +1036,7 @@ public final class HapticSynthesizer {
                         .flags(LHFlags.ACTIVE_BRAKING | LHFlags.SUPPRESS_EMS)
                         .pos(0f, 0.25f, -0.85f)
                         .spread(1.65f)
-                        .energy(1.30f * scale)
+                        .energy(0.98f * scale)
                         .sharpness(0.72f)
                         .freq(52f)
                         .glide(75f)

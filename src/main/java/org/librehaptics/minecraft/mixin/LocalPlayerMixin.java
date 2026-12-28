@@ -17,19 +17,27 @@ public abstract class LocalPlayerMixin {
 
     @Inject(method = "hurtTo", at = @At("HEAD"))
     private void librehaptics$onHurtTo(float health, CallbackInfo ci) {
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        LocalPlayer self = (LocalPlayer) (Object) this;
-        if (self != Minecraft.getInstance().player) return;
-        ctrl.onPlayerHurtTo(self, health);
+        try {
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            LocalPlayer self = (LocalPlayer) (Object) this;
+            if (self != Minecraft.getInstance().player) return;
+            ctrl.onPlayerHurtTo(self, health);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("LocalPlayer.hurtTo", t);
+        }
     }
 
     @Inject(method = "handleEntityEvent", at = @At("HEAD"))
     private void librehaptics$onHandleEntityEvent(byte id, CallbackInfo ci) {
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        LocalPlayer self = (LocalPlayer) (Object) this;
-        if (self != Minecraft.getInstance().player) return;
-        ctrl.onLocalPlayerEntityEvent(self, id);
+        try {
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            LocalPlayer self = (LocalPlayer) (Object) this;
+            if (self != Minecraft.getInstance().player) return;
+            ctrl.onLocalPlayerEntityEvent(self, id);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("LocalPlayer.handleEntityEvent", t);
+        }
     }
 }

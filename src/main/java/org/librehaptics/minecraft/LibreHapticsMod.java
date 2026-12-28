@@ -3,7 +3,13 @@ package org.librehaptics.minecraft;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+//? if >=26.1 {
+/*import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
+*///?} else {
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal;
+//?}
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -24,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Entrypoint for LibreHaptics for Minecraft (Fabric Client Mod for QuestCraft Standalone, PCVR Vivecraft, and PC Flat).
@@ -33,12 +40,21 @@ import java.util.Locale;
 public final class LibreHapticsMod implements ClientModInitializer {
     public static final String MOD_ID = "librehaptics_minecraft";
     public static final Logger LOGGER = LoggerFactory.getLogger("LibreHaptics");
+    private static final AtomicLong LAST_HOOK_ERR_NS = new AtomicLong(0L);
 
     private static volatile PlayerHapticsController controller;
     private static Path configPath;
 
     public static PlayerHapticsController getController() {
         return controller;
+    }
+
+    public static void logHookError(String hook, Throwable t) {
+        long now = System.nanoTime();
+        long prev = LAST_HOOK_ERR_NS.get();
+        if ((now - prev) >= 30_000_000_000L && LAST_HOOK_ERR_NS.compareAndSet(prev, now)) {
+            LOGGER.warn("[LH] Isolated error in {}: {}", hook, t.toString());
+        }
     }
 
     @Override
@@ -95,8 +111,8 @@ public final class LibreHapticsMod implements ClientModInitializer {
 
     private void registerClientCommands() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-            dispatcher.register(ClientCommandManager.literal("lh")
-                    .then(ClientCommandManager.literal("status").executes(ctx -> {
+            dispatcher.register(literal("lh")
+                    .then(literal("status").executes(ctx -> {
                         PlayerHapticsController ctrl = controller;
                         if (ctrl == null) return 0;
                         LibreHapticsConfig cfg = ctrl.getConfig();
@@ -115,7 +131,7 @@ public final class LibreHapticsMod implements ClientModInitializer {
                         )));
                         return 1;
                     }))
-                    .then(ClientCommandManager.literal("toggle").executes(ctx -> {
+                    .then(literal("toggle").executes(ctx -> {
                         PlayerHapticsController ctrl = controller;
                         if (ctrl == null) return 0;
                         LibreHapticsConfig cfg = ctrl.getConfig();
@@ -125,7 +141,7 @@ public final class LibreHapticsMod implements ClientModInitializer {
                         ctx.getSource().sendFeedback(Component.literal("[LibreHaptics] Enabled: " + cfg.enabled));
                         return 1;
                     }))
-                    .then(ClientCommandManager.literal("debug").executes(ctx -> {
+                    .then(literal("debug").executes(ctx -> {
                         PlayerHapticsController ctrl = controller;
                         if (ctrl == null) return 0;
                         LibreHapticsConfig cfg = ctrl.getConfig();
@@ -135,7 +151,7 @@ public final class LibreHapticsMod implements ClientModInitializer {
                         ctx.getSource().sendFeedback(Component.literal("[LibreHaptics] Debug logging: " + cfg.debugLog));
                         return 1;
                     }))
-                    .then(ClientCommandManager.literal("reload").executes(ctx -> {
+                    .then(literal("reload").executes(ctx -> {
                         PlayerHapticsController ctrl = controller;
                         if (ctrl == null) return 0;
                         LibreHapticsConfig reloaded = LibreHapticsConfig.loadOrCreate(configPath);
@@ -146,8 +162,8 @@ public final class LibreHapticsMod implements ClientModInitializer {
                                 reloaded.resolveEffectiveHost(), reloaded.resolveEffectivePort(), reloaded.globalIntensity)));
                         return 1;
                     }))
-                    .then(ClientCommandManager.literal("intensity")
-                            .then(ClientCommandManager.argument("value", FloatArgumentType.floatArg(0.0f, 2.0f))
+                    .then(literal("intensity")
+                            .then(argument("value", FloatArgumentType.floatArg(0.0f, 2.0f))
                                     .executes(ctx -> {
                                         PlayerHapticsController ctrl = controller;
                                         if (ctrl == null) return 0;
@@ -160,8 +176,8 @@ public final class LibreHapticsMod implements ClientModInitializer {
                                                 String.format(Locale.ROOT, "[LibreHaptics] Global intensity set to %.2f", val)));
                                         return 1;
                                     })))
-                    .then(ClientCommandManager.literal("test")
-                            .then(ClientCommandManager.argument("effect", StringArgumentType.word())
+                    .then(literal("test")
+                            .then(argument("effect", StringArgumentType.word())
                                     .executes(ctx -> {
                                         String effect = StringArgumentType.getString(ctx, "effect").toLowerCase(Locale.ROOT);
                                         return runTestEffect(ctx.getSource()::sendFeedback, effect);
@@ -193,11 +209,12 @@ public final class LibreHapticsMod implements ClientModInitializer {
             case "fall" -> HapticSynthesizer.damage(HapticSynthesizer.DamageKind.FALL, 8f, null, 1.0f);
             case "lightning" -> HapticSynthesizer.damage(HapticSynthesizer.DamageKind.LIGHTNING, 10f, null, 1.0f);
             case "heartbeat" -> HapticSynthesizer.heartbeatBeat(true, 0.15f, 1.0f);
+            case "riptide" -> HapticSynthesizer.riptideLaunch(true, 1.0f);
             case "totem" -> HapticSynthesizer.totemPop(1.0f);
             case "death" -> HapticSynthesizer.playerDeath(1.0f);
             default -> {
                 feedback.accept(Component.literal(
-                        "[LibreHaptics] Unknown test. Try: front, back, left, right, headshot, bow, crossbow, sword, shield, explosion, fall, lightning, heartbeat, totem, death"));
+                        "[LibreHaptics] Unknown test. Try: front, back, left, right, headshot, bow, crossbow, sword, shield, explosion, fall, lightning, heartbeat, riptide, totem, death"));
                 yield List.of();
             }
         };

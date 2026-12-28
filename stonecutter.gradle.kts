@@ -1,6 +1,7 @@
 plugins {
     id("dev.kikugie.stonecutter")
-    id("fabric-loom") version "1.13.6" apply false
+    id("net.fabricmc.fabric-loom-remap") version "1.20.2" apply false
+    id("net.fabricmc.fabric-loom") version "1.20.2" apply false
 }
 
 stonecutter active "1.21.4" /* [SC] DO NOT EDIT */

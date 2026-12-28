@@ -83,7 +83,6 @@ public final class PlayerHapticsController {
     private float lastAbsorption = 0.0f;
     private int prevHurtTime = 0;
     private boolean wasDead = false;
-    private float lastHurtDir = Float.NaN;
     private DamageSource pendingDamageSource = null;
     private Vec3 pendingDamageSourcePos = null;
     private long pendingDamageTimestampMs = UNSET_MS;
@@ -107,6 +106,7 @@ public final class PlayerHapticsController {
     private Vec3 lastPlayerPos = null;
     private boolean wasOnGround = true;
     private boolean wasInWater = false;
+    private boolean prevAutoSpinAttack = false;
     private float peakAirFallDistance = 0.0f;
     private int lastXpLevel = -1;
     private ResourceKey<Level> lastDimension = null;
@@ -158,18 +158,27 @@ public final class PlayerHapticsController {
     public void updateConfig(LibreHapticsConfig newConfig) {
         boolean wasEnabled = client.isEnabled();
         this.config = newConfig;
+        String effectiveHost = newConfig.resolveEffectiveHost();
+        int effectivePort = newConfig.resolveEffectivePort();
+        boolean endpointChanged = !effectiveHost.equals(client.getHost()) || effectivePort != client.getPort();
         client.setGlobalIntensityScale(newConfig.globalIntensity);
         client.setDebugLogging(newConfig.debugLog);
         if (!newConfig.enabled) {
             stopAllSustained();
             client.setEnabled(false);
-            client.configureEndpoint(newConfig.resolveEffectiveHost(), newConfig.resolveEffectivePort());
+            if (endpointChanged) {
+                client.configureEndpoint(effectiveHost, effectivePort);
+            }
         } else {
             client.setEnabled(true);
-            String currentGameId = client.getActiveGameId();
-            boolean hadGameId = currentGameId != null && !currentGameId.isBlank();
-            client.configureEndpoint(newConfig.resolveEffectiveHost(), newConfig.resolveEffectivePort());
-            if (!wasEnabled && !hadGameId) {
+            if (endpointChanged) {
+                String currentGameId = client.getActiveGameId();
+                boolean hadGameId = currentGameId != null && !currentGameId.isBlank();
+                client.configureEndpoint(effectiveHost, effectivePort);
+                if (!wasEnabled && !hadGameId) {
+                    client.sendSetActiveGame(HapticSynthesizer.GAME_ID);
+                }
+            } else if (!wasEnabled) {
                 client.sendSetActiveGame(HapticSynthesizer.GAME_ID);
             }
         }
@@ -226,7 +235,6 @@ public final class PlayerHapticsController {
         lastAbsorption = 0.0f;
         prevHurtTime = 0;
         wasDead = false;
-        lastHurtDir = Float.NaN;
         pendingDamageSource = null;
         pendingDamageSourcePos = null;
         pendingDamageTimestampMs = UNSET_MS;
@@ -258,6 +266,7 @@ public final class PlayerHapticsController {
         lastPlayerPos = null;
         wasOnGround = true;
         wasInWater = false;
+        prevAutoSpinAttack = false;
         peakAirFallDistance = 0.0f;
         lastXpLevel = -1;
         lastDimension = null;
@@ -283,6 +292,11 @@ public final class PlayerHapticsController {
             }
             return;
         }
+        if (mc.isPaused()) {
+            stopAllSustained();
+            pendingDubActive = false;
+            return;
+        }
 
         long now = clockMs.getAsLong();
         boolean mainArmIsLeft = player.getMainArm() == HumanoidArm.LEFT;
@@ -299,6 +313,22 @@ public final class PlayerHapticsController {
             lastPlayerPos = player.position();
             wasOnGround = player.onGround();
             wasInWater = player.isInWater();
+            prevAutoSpinAttack = player.isAutoSpinAttack();
+            return;
+        }
+
+        if (player.isSpectator()) {
+            stopAllSustained();
+            pendingDubActive = false;
+            heartbeatInitialized = false;
+            lastHealth = player.getHealth();
+            lastAbsorption = player.getAbsorptionAmount();
+            prevHurtTime = player.hurtTime;
+            wasOnGround = player.onGround();
+            wasInWater = player.isInWater();
+            prevAutoSpinAttack = player.isAutoSpinAttack();
+            lastPlayerPos = player.position();
+            peakAirFallDistance = 0.0f;
             return;
         }
 
@@ -315,18 +345,20 @@ public final class PlayerHapticsController {
 
         // Death / Respawn tracking
         boolean isDead = player.isDeadOrDying() || player.getHealth() <= 0.0f;
-        if (isDead && !wasDead) {
-            wasDead = true;
-            stopAllSustained();
-            heartbeatInitialized = false;
-            pendingDubActive = false;
-            if (config.combatDamage) {
-                emit(HapticSynthesizer.playerDeath(config.damageIntensity));
+        if (isDead) {
+            if (!wasDead) {
+                wasDead = true;
+                stopAllSustained();
+                heartbeatInitialized = false;
+                pendingDubActive = false;
+                if (config.combatDamage) {
+                    emit(HapticSynthesizer.playerDeath(config.damageIntensity));
+                }
             }
             lastHealth = 0.0f;
             lastAbsorption = 0.0f;
             return;
-        } else if (!isDead && wasDead) {
+        } else if (wasDead) {
             wasDead = false;
             lastHealth = player.getHealth();
             lastAbsorption = player.getAbsorptionAmount();
@@ -342,8 +374,8 @@ public final class PlayerHapticsController {
             float dmg = prevTotalHp - currentTotalHp;
             processPlayerDamage(player, dmg, now);
         } else if (hurtTimeTriggered && (now - lastDamageEmitMs) >= 110L) {
-            // Bulletproof fallback: red hurt animation triggered on client even if hurtTo/HP delta was bypassed
-            processPlayerDamage(player, 4.0f, now);
+            // Light fallback: red hurt animation triggered on client even if hurtTo/HP delta was bypassed
+            processPlayerDamage(player, 2.0f, now);
         } else if (!pendingDamageEmitted && pendingDamageSource != null && (now - pendingDamageTimestampMs) >= 35L) {
             // Damage event arrived with zero HP loss (e.g. snowball / resistance / full absorption)
             pendingDamageEmitted = true;
@@ -352,7 +384,7 @@ public final class PlayerHapticsController {
             pendingDamageSource = null;
             pendingDamageSourcePos = null;
             if (now - lastDamageEmitMs >= 110L) {
-                emitDamage(player, src, srcPos, 4.0f, now);
+                emitDamage(player, src, srcPos, 1.0f, now);
             }
         }
         lastHealth = player.getHealth();
@@ -396,7 +428,7 @@ public final class PlayerHapticsController {
      * Called from {@code ClientPacketListenerMixin} on {@code ClientboundDamageEventPacket} for the LOCAL player only.
      */
     public void onDamageEventPacket(LocalPlayer player, DamageSource source, Vec3 sourcePos) {
-        if (!config.enabled || !config.combatDamage || player == null) {
+        if (!config.enabled || !config.combatDamage || player == null || player.isSpectator() || wasDead) {
             return;
         }
         long now = clockMs.getAsLong();
@@ -420,7 +452,7 @@ public final class PlayerHapticsController {
      * Called from {@code LocalPlayerMixin} on {@code LocalPlayer.hurtTo(float newHealth)}.
      */
     public void onPlayerHurtTo(LocalPlayer player, float newHealth) {
-        if (!config.enabled || !config.combatDamage || player == null) {
+        if (!config.enabled || !config.combatDamage || player == null || player.isSpectator() || wasDead) {
             return;
         }
         long now = clockMs.getAsLong();
@@ -436,7 +468,8 @@ public final class PlayerHapticsController {
      * Called from {@code ClientPacketListenerMixin} on {@code ClientboundExplodePacket}.
      */
     public void onExplosion(LocalPlayer player, Vec3 center) {
-        if (!config.enabled || !config.explosionsAndWeather || player == null || center == null) {
+        if (!config.enabled || !config.explosionsAndWeather || player == null || center == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         Vec3 chest = getPlayerChestPos(player);
@@ -456,7 +489,8 @@ public final class PlayerHapticsController {
      * Called from {@code ClientPacketListenerMixin} when a {@code LIGHTNING_BOLT} spawns nearby.
      */
     public void onLightningSpawn(LocalPlayer player, double x, double y, double z) {
-        if (!config.enabled || !config.explosionsAndWeather || player == null) {
+        if (!config.enabled || !config.explosionsAndWeather || player == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         double dist = player.position().distanceTo(new Vec3(x, y, z));
@@ -467,7 +501,8 @@ public final class PlayerHapticsController {
      * Triggered on shield block or shield disable (via {@code EntityEvent} on &lt;=1.21.4 or {@code SoundEvents.SHIELD_*} on &gt;=1.21.5).
      */
     public void onShieldBlock(LocalPlayer player, boolean disabled) {
-        if (!config.enabled || !config.weaponsAndTools || player == null) {
+        if (!config.enabled || !config.weaponsAndTools || player == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         long now = clockMs.getAsLong();
@@ -484,7 +519,7 @@ public final class PlayerHapticsController {
      * Called from {@code LocalPlayerMixin} / {@code ClientPacketListenerMixin} for entity status bytes.
      */
     public void onLocalPlayerEntityEvent(LocalPlayer player, byte eventId) {
-        if (!config.enabled || player == null) {
+        if (!config.enabled || player == null || player.isSpectator()) {
             return;
         }
         if (eventId == EVENT_TOTEM) {
@@ -496,6 +531,9 @@ public final class PlayerHapticsController {
                 lastTotemPopMs = now;
                 emit(HapticSynthesizer.totemPop(config.damageIntensity));
             }
+            return;
+        }
+        if (wasDead || player.isDeadOrDying()) {
             return;
         }
         //? if <1.21.5 {
@@ -523,27 +561,34 @@ public final class PlayerHapticsController {
      * Called from {@code MultiPlayerGameModeMixin} on {@code attack(Player, Entity)}.
      */
     public void onMeleeAttack(LocalPlayer player, Entity target) {
-        if (!config.enabled || !config.weaponsAndTools || player == null || target == null) {
+        if (!config.enabled || !config.weaponsAndTools || player == null || target == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         ItemStack stack = player.getMainHandItem();
         HapticSynthesizer.WeaponKind weaponKind = classifyWeapon(stack);
         float charge = player.getAttackStrengthScale(0.5f);
-        boolean isCrit = (float) player.fallDistance > 0.0f
+        float fallDist = (float) player.fallDistance;
+        boolean isCrit = fallDist > 0.0f
                 && !player.onGround()
                 && !player.onClimbable()
                 && !player.isInWater()
                 && !player.isPassenger()
                 && charge > 0.9f;
+        float weaponScale = config.weaponIntensity;
+        if (weaponKind == HapticSynthesizer.WeaponKind.MACE && fallDist > 1.5f) {
+            weaponScale *= 1.0f + Math.min(0.45f, fallDist / 12.0f);
+        }
         boolean rightHand = isHandRight(player, InteractionHand.MAIN_HAND);
-        emit(HapticSynthesizer.meleeHit(rightHand, weaponKind, charge, isCrit, config.weaponIntensity));
+        emit(HapticSynthesizer.meleeHit(rightHand, weaponKind, charge, isCrit, weaponScale));
     }
 
     /**
      * Called from {@code MultiPlayerGameModeMixin} on {@code continueDestroyBlock}.
      */
     public void onMiningTick(LocalPlayer player, ClientLevel level, BlockPos pos) {
-        if (!config.enabled || !config.weaponsAndTools || player == null || level == null || pos == null) {
+        if (!config.enabled || !config.weaponsAndTools || player == null || level == null || pos == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         long now = clockMs.getAsLong();
@@ -561,7 +606,8 @@ public final class PlayerHapticsController {
      * Called from {@code MultiPlayerGameModeMixin} on {@code destroyBlock} return == true.
      */
     public void onBlockBroken(LocalPlayer player, ClientLevel level, BlockPos pos, BlockState brokenState) {
-        if (!config.enabled || !config.weaponsAndTools || player == null) {
+        if (!config.enabled || !config.weaponsAndTools || player == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         float hardness = (level != null && pos != null && brokenState != null)
@@ -575,7 +621,8 @@ public final class PlayerHapticsController {
      * Called from {@code MultiPlayerGameModeMixin} at HEAD of {@code useItem(Player, InteractionHand)}.
      */
     public void onUseItem(LocalPlayer player, InteractionHand hand) {
-        if (!config.enabled || !config.weaponsAndTools || player == null || hand == null) {
+        if (!config.enabled || !config.weaponsAndTools || player == null || hand == null
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         ItemStack stack = player.getItemInHand(hand);
@@ -611,7 +658,8 @@ public final class PlayerHapticsController {
      * Called from {@code MultiPlayerGameModeMixin} at HEAD of {@code releaseUsingItem(Player)}.
      */
     public void onReleaseUsingItem(LocalPlayer player) {
-        if (!config.enabled || !config.weaponsAndTools || player == null || !player.isUsingItem()) {
+        if (!config.enabled || !config.weaponsAndTools || player == null || !player.isUsingItem()
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         ItemStack using = player.getUseItem();
@@ -639,7 +687,8 @@ public final class PlayerHapticsController {
      * Called from {@code LivingEntityMixin} at HEAD of {@code completeUsingItem()} for the LOCAL player.
      */
     public void onConsumeComplete(LocalPlayer player, ItemStack stack) {
-        if (!config.enabled || !config.vitalsAndHeartbeat || player == null || stack == null || stack.isEmpty()) {
+        if (!config.enabled || !config.vitalsAndHeartbeat || player == null || stack == null || stack.isEmpty()
+                || player.isSpectator() || wasDead || player.isDeadOrDying()) {
             return;
         }
         if (!isConsumableStack(stack)) {
@@ -739,8 +788,7 @@ public final class PlayerHapticsController {
 
         // 2. Vanilla hurtDir fallback (works on multiplayer servers without Vivecraft server plugin!)
         float hurtDir = player.getHurtDir();
-        if (Float.isFinite(hurtDir) && (Float.isNaN(lastHurtDir) || Math.abs(hurtDir - lastHurtDir) > 0.01f)) {
-            lastHurtDir = hurtDir;
+        if (Float.isFinite(hurtDir)) {
             return TcsProjection.projectFromVanillaHurtDir(hurtDir, player.getYRot(), bodyYawRad);
         }
 
@@ -939,7 +987,16 @@ public final class PlayerHapticsController {
             activeElytra = false;
         }
 
-        // 7. Soft non-damaging landing thud
+        // 7. Riptide Trident spiral launch
+        boolean autoSpin = player.isAutoSpinAttack();
+        if (autoSpin && !prevAutoSpinAttack) {
+            boolean rightHand = isHandRight(player, player.getMainHandItem().is(Items.TRIDENT)
+                    ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+            emit(HapticSynthesizer.riptideLaunch(rightHand, config.locomotionIntensity));
+        }
+        prevAutoSpinAttack = autoSpin;
+
+        // 8. Soft non-damaging landing thud
         float curFallDist = (float) player.fallDistance;
         if (!player.onGround() && !player.isInWater() && !player.isFallFlying()) {
             if (curFallDist > peakAirFallDistance) {

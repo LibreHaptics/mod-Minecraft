@@ -13,6 +13,7 @@ import java.lang.reflect.Field;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
@@ -299,6 +300,43 @@ class LHEventPacketBinaryTest {
             assertEquals((byte) 1, buf[0x24]); // ControlOp.SetActiveGame
             assertEquals(HapticSynthesizer.GAME_ID,
                     new String(buf, 0x28, HapticSynthesizer.GAME_ID.length(), java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void udpClientUsesDirectByteBufferAndUnchangedEndpointDoesNotReannounce() throws Exception {
+        try (DatagramSocket receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+             LHUdpClient client = new LHUdpClient("127.0.0.1", receiver.getLocalPort(), null)) {
+            receiver.setSoTimeout(300);
+
+            Field txBufferField = LHUdpClient.class.getDeclaredField("txBuffer");
+            txBufferField.setAccessible(true);
+            ByteBuffer txBuf = (ByteBuffer) txBufferField.get(client);
+            assertTrue(txBuf.isDirect(), "LHUdpClient must use a direct ByteBuffer to avoid NIO heap copies");
+
+            LibreHapticsConfig cfg = new LibreHapticsConfig();
+            cfg.host = "127.0.0.1";
+            cfg.port = receiver.getLocalPort();
+            cfg.enabled = true;
+            cfg.globalIntensity = 0.75f;
+
+            PlayerHapticsController controller = new PlayerHapticsController(client, new VivecraftBridge(null), cfg);
+            assertTrue(client.sendSetActiveGame(HapticSynthesizer.GAME_ID));
+
+            byte[] buf = new byte[128];
+            DatagramPacket initial = new DatagramPacket(buf, buf.length);
+            receiver.receive(initial);
+            assertEquals(64, initial.getLength());
+            long sentBefore = client.getSentPacketCount();
+
+            // Updating intensity/debug while staying enabled with the same host/port must NOT emit SetActiveGame
+            cfg.globalIntensity = 1.25f;
+            cfg.debugLog = true;
+            controller.updateConfig(cfg);
+
+            assertThrows(SocketTimeoutException.class, () -> receiver.receive(new DatagramPacket(buf, buf.length)));
+            assertEquals(sentBefore, client.getSentPacketCount());
+            assertEquals(0L, client.getErrorCount());
         }
     }
 }

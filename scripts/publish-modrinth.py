@@ -198,24 +198,25 @@ def main() -> int:
     changelog = build_changelog(mod_version, args.changelog_file)
 
     # Verify all JARs exist before touching the network.
-    uploads: list[tuple[str, str, str, str]] = []
+    uploads: list[tuple[str, list[str], str, str, str]] = []
     for entry in mc_entries:
         mc = entry["mc"]
+        game_versions = entry.get("modrinthGameVersions") or [mc]
         version_number = f"{mod_version}+mc{mc}"
         jar_name = f"{base_name}-{version_number}.jar"
         jar_path = os.path.join(args.dist_dir, jar_name)
         if not os.path.isfile(jar_path):
             print(f"[ERROR] Missing JAR: {jar_path}", file=sys.stderr)
             return 1
-        uploads.append((mc, version_number, jar_name, jar_path))
+        uploads.append((mc, game_versions, version_number, jar_name, jar_path))
 
     if args.dry_run:
         print(f"[DRY-RUN] Project slug/ID : {args.project}")
         print(f"[DRY-RUN] Mod version     : {mod_version} ({version_type})")
         print(f"[DRY-RUN] JAR count       : {len(uploads)}")
-        for mc, version_number, jar_name, jar_path in uploads:
+        for mc, game_versions, version_number, jar_name, jar_path in uploads:
             size_kb = os.path.getsize(jar_path) / 1024.0
-            print(f"  - {version_number} | MC {mc} | {jar_name} ({size_kb:.1f} KiB)")
+            print(f"  - {version_number} | MC {','.join(game_versions)} | {jar_name} ({size_kb:.1f} KiB)")
         print("[DRY-RUN] Changelog preview:")
         print(changelog)
         return 0
@@ -259,7 +260,7 @@ def main() -> int:
     published_count = 0
     skipped_count = 0
 
-    for mc, version_number, jar_name, jar_path in uploads:
+    for mc, game_versions, version_number, jar_name, jar_path in uploads:
         if version_number in existing_versions:
             print(f"[SKIP] {version_number} already exists on Modrinth.", flush=True)
             skipped_count += 1
@@ -273,7 +274,7 @@ def main() -> int:
                 {"project_id": FABRIC_API_PROJECT_ID, "dependency_type": "required"},
                 {"project_id": VIVECRAFT_PROJECT_ID, "dependency_type": "optional"},
             ],
-            "game_versions": [mc],
+            "game_versions": game_versions,
             "version_type": version_type,
             "loaders": ["fabric"],
             "featured": True,

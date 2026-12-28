@@ -31,57 +31,82 @@ public abstract class MultiPlayerGameModeMixin {
 
     @Inject(method = "attack", at = @At("HEAD"))
     private void librehaptics$onAttack(Player player, Entity target, CallbackInfo ci) {
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        LocalPlayer local = Minecraft.getInstance().player;
-        if (local == null || player != local) return;
-        ctrl.onMeleeAttack(local, target);
+        try {
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            LocalPlayer local = Minecraft.getInstance().player;
+            if (local == null || player != local) return;
+            ctrl.onMeleeAttack(local, target);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("MultiPlayerGameMode.attack", t);
+        }
     }
 
     @Inject(method = "continueDestroyBlock", at = @At("HEAD"))
     private void librehaptics$onContinueDestroyBlock(BlockPos pos, Direction direction, CallbackInfoReturnable<Boolean> cir) {
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null) return;
-        ctrl.onMiningTick(mc.player, mc.level, pos);
+        try {
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.level == null) return;
+            ctrl.onMiningTick(mc.player, mc.level, pos);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("MultiPlayerGameMode.continueDestroyBlock", t);
+        }
     }
 
     @Inject(method = "destroyBlock", at = @At("HEAD"))
     private void librehaptics$captureBlockBeforeDestroy(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-        ClientLevel level = Minecraft.getInstance().level;
-        librehaptics$pendingBrokenState = (level != null && pos != null) ? level.getBlockState(pos) : null;
+        try {
+            ClientLevel level = Minecraft.getInstance().level;
+            librehaptics$pendingBrokenState = (level != null && pos != null) ? level.getBlockState(pos) : null;
+        } catch (Throwable t) {
+            librehaptics$pendingBrokenState = null;
+            LibreHapticsMod.logHookError("MultiPlayerGameMode.destroyBlock.HEAD", t);
+        }
     }
 
     @Inject(method = "destroyBlock", at = @At("RETURN"))
     private void librehaptics$onDestroyBlockReturn(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
         BlockState state = librehaptics$pendingBrokenState;
         librehaptics$pendingBrokenState = null;
-        if (!Boolean.TRUE.equals(cir.getReturnValue())) {
-            return;
+        try {
+            if (!Boolean.TRUE.equals(cir.getReturnValue())) {
+                return;
+            }
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.level == null) return;
+            ctrl.onBlockBroken(mc.player, mc.level, pos, state);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("MultiPlayerGameMode.destroyBlock.RETURN", t);
         }
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null) return;
-        ctrl.onBlockBroken(mc.player, mc.level, pos, state);
     }
 
     @Inject(method = "useItem", at = @At("HEAD"))
     private void librehaptics$onUseItem(Player player, InteractionHand hand, CallbackInfoReturnable<InteractionResult> cir) {
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        LocalPlayer local = Minecraft.getInstance().player;
-        if (local == null || player != local) return;
-        ctrl.onUseItem(local, hand);
+        try {
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            LocalPlayer local = Minecraft.getInstance().player;
+            if (local == null || player != local) return;
+            ctrl.onUseItem(local, hand);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("MultiPlayerGameMode.useItem", t);
+        }
     }
 
     @Inject(method = "releaseUsingItem", at = @At("HEAD"))
     private void librehaptics$onReleaseUsingItem(Player player, CallbackInfo ci) {
-        PlayerHapticsController ctrl = LibreHapticsMod.getController();
-        if (ctrl == null) return;
-        LocalPlayer local = Minecraft.getInstance().player;
-        if (local == null || player != local) return;
-        ctrl.onReleaseUsingItem(local);
+        try {
+            PlayerHapticsController ctrl = LibreHapticsMod.getController();
+            if (ctrl == null) return;
+            LocalPlayer local = Minecraft.getInstance().player;
+            if (local == null || player != local) return;
+            ctrl.onReleaseUsingItem(local);
+        } catch (Throwable t) {
+            LibreHapticsMod.logHookError("MultiPlayerGameMode.releaseUsingItem", t);
+        }
     }
 }
